@@ -1,0 +1,57 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --safe-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+html,
+body,
+#root {
+  height: 100%;
+}
+
+body {
+  @apply font-body text-cocoa-800 antialiased;
+  background-color: #f1e9c9;
+  /* soft gingham, like the bakery reference */
+  background-image:
+    linear-gradient(90deg, rgba(122, 154, 60, 0.12) 50%, transparent 50%),
+    linear-gradient(rgba(122, 154, 60, 0.12) 50%, transparent 50%);
+  background-size: 28px 28px;
+}
+
+@layer components {
+  /* Rounded "window" card with a chunky border, as in the Carrd-style references */
+  .cozy-card {
+    @apply rounded-3xl border-2 border-cocoa/70 bg-cream-50 shadow-cozy;
+  }
+  .cozy-card-rose {
+    @apply rounded-3xl border-2 border-berry/40 bg-[#fff5f8] shadow-cozy;
+  }
+  .cozy-title {
+    @apply inline-block rounded-md bg-leaf px-2 py-0.5 font-display text-sm font-medium text-cream-50;
+  }
+  .cozy-btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-full border-2 border-cocoa/70 bg-leaf px-4 py-2
+      font-display text-sm text-cream-50 shadow-cozy transition active:translate-y-0.5 active:shadow-none;
+  }
+  .cozy-btn-rose {
+    @apply inline-flex items-center justify-center gap-2 rounded-full border-2 border-berry/60 bg-blush px-4 py-2
+      font-display text-sm text-berry-600 shadow-cozy transition hover:bg-blush-400/50 active:translate-y-0.5 active:shadow-none;
+  }
+  .cozy-btn-ghost {
+    @apply cozy-btn bg-cream-100 text-cocoa;
+  }
+  .cozy-input {
+    @apply w-full rounded-full border-2 border-cocoa/40 bg-cream-50 px-4 py-2 outline-none focus:border-berry;
+  }
+  .cozy-pill-rose {
+    @apply inline-flex items-center gap-1 rounded-full border border-berry/30 bg-blush/60 px-2.5 py-0.5 font-display text-xs text-berry-600;
+  }
+  .dotted-bar {
+    background-image: radial-gradient(rgba(255, 250, 240, 0.55) 1.5px, transparent 1.5px);
+    background-size: 10px 10px;
+  }
+}
