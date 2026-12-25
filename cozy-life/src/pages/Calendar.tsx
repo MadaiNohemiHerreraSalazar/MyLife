@@ -29,10 +29,17 @@ import { useCollection } from "../lib/useCollection";
 import { Band } from "../components/ui/Window";
 import { CALENDAR_COLORS, EventFormModal } from "../components/calendar/EventFormModal";
 import { TaskRoutineModal } from "../components/calendar/TaskRoutineModal";
+import {
+  CYCLE_PHASES,
+  getCyclePhaseForDate,
+  type CycleConfig,
+  type CyclePhaseId,
+} from "../components/period/PeriodModule";
 import type { CalEvent, Milestone, Task, WithId } from "../types";
 
 const MINI_WEEKDAYS = ["S", "M", "T", "W", "T", "F", "S"];
 const HOURS = Array.from({ length: 18 }, (_, i) => i + 6); // 6 AM to 11 PM
+const LEGEND_PHASE_IDS: CyclePhaseId[] = ["menstrual", "follicular", "ovulatory", "luteal"];
 
 function matchesDayOrRoutine(baseDate: Date, targetDay: Date, repeatDays?: number[]): boolean {
   if (isSameDay(baseDate, targetDay)) return true;
@@ -97,6 +104,7 @@ export default function Calendar() {
   const eventsCol = useCollection<CalEvent>("calendarEvents");
   const tasksCol = useCollection<Task>("tasks");
   const milestonesCol = useCollection<Milestone>("milestones");
+  const cycleCol = useCollection<CycleConfig>("cycleRecords");
 
   const [currentMonth, setCurrentMonth] = useState<Date>(() => new Date());
   const [selectedDate, setSelectedDate] = useState<Date>(() => new Date());
@@ -113,6 +121,16 @@ export default function Calendar() {
     date?: Date;
     startTime?: string;
   } | null>(null);
+
+  const activeCycleConfig: CycleConfig = useMemo(
+    () =>
+      cycleCol.items[0] ?? {
+        lastStartDateStr: format(new Date(), "yyyy-MM-dd"),
+        cycleLengthDays: 28,
+        periodLengthDays: 5,
+      },
+    [cycleCol.items]
+  );
 
   const miniMonthDays = useMemo(() => {
     const start = startOfWeek(startOfMonth(currentMonth), { weekStartsOn: 0 });
@@ -237,6 +255,10 @@ export default function Calendar() {
 
   const selectedDayKey = format(selectedDate, "yyyy-MM-dd");
   const selectedDayItems = occurrencesByDayKey.get(selectedDayKey) ?? [];
+  const selectedDayPhase = useMemo(
+    () => getCyclePhaseForDate(selectedDate, activeCycleConfig),
+    [selectedDate, activeCycleConfig]
+  );
 
   const checklistForDay = useMemo(() => {
     return selectedDayItems.filter(
@@ -405,14 +427,15 @@ export default function Calendar() {
                 const inMonth = isSameMonth(day, currentMonth);
                 const selected = isSameDay(day, selectedDate);
                 const todayFlag = isToday(day);
-                const hasItems = (occurrencesByDayKey.get(format(day, "yyyy-MM-dd"))?.length ?? 0) > 0;
+                const phase = getCyclePhaseForDate(day, activeCycleConfig);
 
                 return (
                   <button
                     key={day.toISOString()}
                     type="button"
                     onClick={() => handleSelectDay(day)}
-                    className={`relative flex h-7 w-full flex-col items-center justify-center rounded-full font-display text-xs transition ${
+                    title={`${format(day, "MMM d")} · ${phase.name}`}
+                    className={`relative flex h-8 w-full flex-col items-center justify-center rounded-xl font-display text-xs transition ${
                       todayFlag
                         ? "bg-berry text-cream-50"
                         : selected
@@ -420,10 +443,12 @@ export default function Calendar() {
                         : "text-cocoa-800 hover:bg-cream-200"
                     } ${!inMonth ? "opacity-35" : ""}`}
                   >
-                    <span>{format(day, "d")}</span>
-                    {hasItems && !todayFlag && !selected && (
-                      <span className="h-1 w-1 rounded-full bg-cocoa-300" />
-                    )}
+                    <span className="leading-none">{format(day, "d")}</span>
+                    <span
+                      aria-label={phase.name}
+                      className="mt-1 h-1.5 w-1.5 rounded-full border border-cocoa/30"
+                      style={{ backgroundColor: phase.dotColor }}
+                    />
                   </button>
                 );
               })}
@@ -432,13 +457,23 @@ export default function Calendar() {
 
           {/* Pending tasks & milestones for selected day */}
           <div className="cozy-card p-3.5">
-            <div className="mb-2 flex items-center justify-between">
+            <div className="mb-2 flex items-center justify-between gap-2">
               <div className="flex items-center gap-1.5 font-display text-xs text-cocoa-800">
                 <ListTodo size={14} className="text-leaf-600" />
                 <span>{format(selectedDate, "MMM d")} tasks</span>
               </div>
               <span className="rounded-full bg-cream-200 px-2 py-0.5 font-display text-[10px] text-cocoa">
                 {pendingTasksCount} pending
+              </span>
+            </div>
+
+            <div className="mb-2.5 flex items-center gap-1.5 rounded-xl border border-cocoa/15 bg-cream-100/80 px-2.5 py-1.5 text-[11px] text-cocoa">
+              <span
+                className="h-2.5 w-2.5 shrink-0 rounded-full border border-cocoa/30"
+                style={{ backgroundColor: selectedDayPhase.dotColor }}
+              />
+              <span className="truncate font-display text-cocoa-800">
+                {selectedDayPhase.name}
               </span>
             </div>
 
@@ -489,11 +524,26 @@ export default function Calendar() {
         {/* Right column (9 cols): Full 7-day week schedule */}
         <section className="space-y-2 lg:col-span-9">
           <Band tone="gray">
-            <div className="flex items-center justify-between text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
               <span className="font-display">
                 {format(weekDays[0], "MMM d")} – {format(weekDays[6], "MMM d, yyyy")}
               </span>
-              <span>{slotStep}-min grid</span>
+
+              <div className="flex flex-wrap items-center gap-3 text-[11px]">
+                {LEGEND_PHASE_IDS.map((phaseId) => {
+                  const phase = CYCLE_PHASES[phaseId];
+                  return (
+                    <span key={phase.id} className="inline-flex items-center gap-1">
+                      <span
+                        className="h-2 w-2 rounded-full border border-cocoa/35"
+                        style={{ backgroundColor: phase.dotColor }}
+                      />
+                      <span>{phase.name.replace(" Phase", "")}</span>
+                    </span>
+                  );
+                })}
+                <span className="opacity-75">· {slotStep}-min grid</span>
+              </div>
             </div>
           </Band>
 
@@ -509,6 +559,7 @@ export default function Calendar() {
                   const selected = isSameDay(day, selectedDate);
                   const todayFlag = isToday(day);
                   const dKey = format(day, "yyyy-MM-dd");
+                  const phase = getCyclePhaseForDate(day, activeCycleConfig);
                   const dayPending = (occurrencesByDayKey.get(dKey) ?? []).filter(
                     (i) => (i.kind === "task" || i.kind === "milestone") && !i.done
                   ).length;
@@ -518,6 +569,7 @@ export default function Calendar() {
                       key={dKey}
                       type="button"
                       onClick={() => handleSelectDay(day)}
+                      title={`${phase.name} — ${phase.seasonTagline}`}
                       className={`flex flex-col items-center rounded-xl py-1 transition ${
                         selected ? "bg-cream-200/80" : "hover:bg-cream-100"
                       }`}
@@ -536,6 +588,11 @@ export default function Calendar() {
                       >
                         {format(day, "d")}
                       </span>
+                      <span
+                        aria-label={phase.name}
+                        className="mt-1 h-2 w-2 rounded-full border border-cocoa/35"
+                        style={{ backgroundColor: phase.dotColor }}
+                      />
                       {dayPending > 0 && (
                         <span className="mt-1 rounded-full bg-cream-200 px-1.5 py-0.2 text-[9px] font-display text-cocoa">
                           {dayPending} tasks

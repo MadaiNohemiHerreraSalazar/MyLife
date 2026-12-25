@@ -1,16 +1,19 @@
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 import { Timestamp } from "firebase/firestore";
 import { format } from "date-fns";
 import {
   BookOpen,
+  Calculator,
   CalendarClock,
   CheckCircle2,
   Circle,
+  Compass,
   FileText,
   GraduationCap,
   Pencil,
   Plus,
   Search,
+  Sparkles,
   Trash2,
   X,
 } from "lucide-react";
@@ -67,6 +70,16 @@ export interface StudyNote {
   createdAt?: Timestamp;
 }
 
+export interface VestibularExamItem {
+  name: string;
+  category: "ENEM / SiSU" | "Federal" | "Estadual" | "Simulado";
+  registrationInfo?: string;
+  examDateText: string;
+  resultDateText?: string;
+  locationOrLink?: string;
+  details?: string;
+}
+
 const COURSE_COLORS = [
   { name: "Rose", hex: "#f7dbe4" },
   { name: "Leaf", hex: "#cfe2a8" },
@@ -76,7 +89,78 @@ const COURSE_COLORS = [
   { name: "Peach", hex: "#fed7aa" },
 ];
 
-type TabKey = "assignments" | "exams" | "notes";
+type TabKey = "assignments" | "exams" | "notes" | "vestibulares";
+
+interface EnemAreaConfig {
+  key: "ling" | "hum" | "nat" | "mat";
+  label: string;
+  shortLabel: string;
+  baseScore: number;
+  maxGain: number;
+  exponent: number;
+  spread: number;
+  focusTip: string;
+}
+
+const ENEM_AREAS: EnemAreaConfig[] = [
+  {
+    key: "ling",
+    label: "Linguagens e Códigos",
+    shortLabel: "Linguagens",
+    baseScore: 345,
+    maxGain: 455,
+    exponent: 0.92,
+    spread: 26,
+    focusTip: "Interpretación textual, figuras de lenguaje, géneros discursivos e inglés/español.",
+  },
+  {
+    key: "hum",
+    label: "Ciências Humanas",
+    shortLabel: "Humanas",
+    baseScore: 350,
+    maxGain: 475,
+    exponent: 0.9,
+    spread: 28,
+    focusTip: "Historia de Brasil/mundial, geografía crítica, filosofía y sociología en contexto.",
+  },
+  {
+    key: "nat",
+    label: "Ciências da Natureza",
+    shortLabel: "Natureza",
+    baseScore: 340,
+    maxGain: 515,
+    exponent: 0.96,
+    spread: 32,
+    focusTip: "Ecología, genética, estequiometría, electrodinámica, ondas y termodinámica.",
+  },
+  {
+    key: "mat",
+    label: "Matemática e suas Tecnologias",
+    shortLabel: "Matemática",
+    baseScore: 355,
+    maxGain: 605,
+    exponent: 0.95,
+    spread: 36,
+    focusTip: "Razón y proporción, estadística/gráficos, funciones, geometría plana y espacial.",
+  },
+];
+
+function estimateAreaScore(hits: number, cfg: EnemAreaConfig) {
+  const clampedHits = Math.max(0, Math.min(45, Number.isFinite(hits) ? hits : 0));
+  if (clampedHits === 0) {
+    return {
+      hits: 0,
+      estimated: cfg.baseScore,
+      min: cfg.baseScore,
+      max: cfg.baseScore + 25,
+    };
+  }
+  const ratio = clampedHits / 45;
+  const estimated = Math.round(cfg.baseScore + cfg.maxGain * Math.pow(ratio, cfg.exponent));
+  const min = Math.max(300, estimated - cfg.spread);
+  const max = Math.min(990, estimated + cfg.spread);
+  return { hits: clampedHits, estimated, min, max };
+}
 
 function toDateInput(ts?: Timestamp | null): string {
   if (!ts) return "";
@@ -126,6 +210,7 @@ export default function School() {
   const assignmentsCol = useCollection<Assignment>("assignments");
   const examsCol = useCollection<Exam>("exams");
   const notesCol = useCollection<StudyNote>("studyNotes");
+  const vestibularesCol = useCollection<VestibularExamItem>("vestibularExams");
 
   const activeCourses = useMemo(
     () => coursesCol.items.filter((c) => !c.archived),
@@ -136,6 +221,33 @@ export default function School() {
   const [activeTab, setActiveTab] = useState<TabKey>("assignments");
   const [noteQuery, setNoteQuery] = useState("");
 
+  // Square note box state in Notes tab
+  const [quickNoteTitle, setQuickNoteTitle] = useState("");
+  const [quickNoteTags, setQuickNoteTags] = useState("");
+  const [quickNoteBody, setQuickNoteBody] = useState("");
+
+  // ENEM Calculator state
+  const [lingHits, setLingHits] = useState<number>(28);
+  const [humHits, setHumHits] = useState<number>(30);
+  const [natHits, setNatHits] = useState<number>(24);
+  const [matHits, setMatHits] = useState<number>(26);
+  const [essayScore, setEssayScore] = useState<number>(840);
+  const [courseWeightPreset, setCourseWeightPreset] = useState<
+    "simple" | "saude" | "exatas" | "humanas"
+  >("simple");
+
+  // Custom Vestibulares / Exams manager state
+  const [showVestibularForm, setShowVestibularForm] = useState(false);
+  const [editingVestibularId, setEditingVestibularId] = useState<string | null>(null);
+  const [vestName, setVestName] = useState("");
+  const [vestCategory, setVestCategory] = useState<VestibularExamItem["category"]>("Federal");
+  const [vestRegistration, setVestRegistration] = useState("");
+  const [vestExamDate, setVestExamDate] = useState("");
+  const [vestResultDate, setVestResultDate] = useState("");
+  const [vestLocation, setVestLocation] = useState("");
+  const [vestDetails, setVestDetails] = useState("");
+
+  // Modals state
   const [courseModal, setCourseModal] = useState<WithId<Course> | "new" | null>(null);
   const [assignmentModal, setAssignmentModal] = useState<WithId<Assignment> | "new" | null>(null);
   const [examModal, setExamModal] = useState<WithId<Exam> | "new" | null>(null);
@@ -202,6 +314,104 @@ export default function School() {
     (e) => e.examDate.toDate() >= new Date(new Date().setHours(0, 0, 0, 0))
   ).length;
 
+  const enemEstimate = useMemo(() => {
+    const hitsMap = {
+      ling: lingHits,
+      hum: humHits,
+      nat: natHits,
+      mat: matHits,
+    };
+    const areas = ENEM_AREAS.map((cfg) => ({
+      cfg,
+      ...estimateAreaScore(hitsMap[cfg.key], cfg),
+    }));
+
+    const redacao = Math.max(0, Math.min(1000, Number.isFinite(essayScore) ? essayScore : 0));
+
+    const weights =
+      courseWeightPreset === "saude"
+        ? { ling: 1.5, hum: 1, nat: 3, mat: 2, red: 2.5 }
+        : courseWeightPreset === "exatas"
+        ? { ling: 1, hum: 1, nat: 2.5, mat: 3.5, red: 2 }
+        : courseWeightPreset === "humanas"
+        ? { ling: 2.5, hum: 3, nat: 1, mat: 1.5, red: 2 }
+        : { ling: 1, hum: 1, nat: 1, mat: 1, red: 1 };
+
+    const byKey = new Map(areas.map((a) => [a.cfg.key, a.estimated]));
+    const l = byKey.get("ling") ?? 500;
+    const h = byKey.get("hum") ?? 500;
+    const n = byKey.get("nat") ?? 500;
+    const m = byKey.get("mat") ?? 500;
+
+    const totalWeight = weights.ling + weights.hum + weights.nat + weights.mat + weights.red;
+    const weightedAvg =
+      (l * weights.ling +
+        h * weights.hum +
+        n * weights.nat +
+        m * weights.mat +
+        redacao * weights.red) /
+      totalWeight;
+
+    const simpleAvg = (l + h + n + m + redacao) / 5;
+    const totalHits = lingHits + humHits + natHits + matHits;
+
+    return {
+      areas,
+      redacao,
+      totalHits,
+      simpleAvg: Math.round(simpleAvg * 10) / 10,
+      weightedAvg: Math.round(weightedAvg * 10) / 10,
+    };
+  }, [lingHits, humHits, natHits, matHits, essayScore, courseWeightPreset]);
+
+  function openNewVestibularForm() {
+    setEditingVestibularId(null);
+    setVestName("");
+    setVestCategory("Federal");
+    setVestRegistration("");
+    setVestExamDate("");
+    setVestResultDate("");
+    setVestLocation("");
+    setVestDetails("");
+    setShowVestibularForm(true);
+  }
+
+  function openEditVestibularForm(item: WithId<VestibularExamItem>) {
+    setEditingVestibularId(item.id);
+    setVestName(item.name);
+    setVestCategory(item.category);
+    setVestRegistration(item.registrationInfo || "");
+    setVestExamDate(item.examDateText);
+    setVestResultDate(item.resultDateText || "");
+    setVestLocation(item.locationOrLink || "");
+    setVestDetails(item.details || "");
+    setShowVestibularForm(true);
+  }
+
+  async function handleSaveVestibular(e: FormEvent) {
+    e.preventDefault();
+    if (!vestName.trim() || !vestExamDate.trim()) return;
+
+    const payload: VestibularExamItem = {
+      name: vestName.trim(),
+      category: vestCategory,
+      registrationInfo: vestRegistration.trim(),
+      examDateText: vestExamDate.trim(),
+      resultDateText: vestResultDate.trim(),
+      locationOrLink: vestLocation.trim(),
+      details: vestDetails.trim(),
+    };
+
+    if (editingVestibularId) {
+      await vestibularesCol.update(editingVestibularId, payload);
+    } else {
+      await vestibularesCol.add(payload);
+    }
+
+    setEditingVestibularId(null);
+    setShowVestibularForm(false);
+  }
+
   async function cycleAssignmentStatus(item: WithId<Assignment>) {
     const next: AssignmentStatus =
       item.status === "todo"
@@ -231,9 +441,36 @@ export default function School() {
   const defaultCourseId =
     selectedCourseId !== "all" ? selectedCourseId : activeCourses[0]?.id ?? "";
 
-  function openItemModalForCurrentTab() {
+  async function handleQuickNoteSubmit(e: FormEvent) {
+    e.preventDefault();
+    if (!quickNoteBody.trim()) return;
+    const cid = await ensureCourseId(defaultCourseId, "Study");
+    const cObj = courseMap.get(cid);
+    const now = Timestamp.now();
+    const parsedTags = quickNoteTags
+      .split(",")
+      .map((t) => t.trim().replace(/^#/, ""))
+      .filter(Boolean);
+
+    await notesCol.add({
+      courseId: cid,
+      courseName: cObj?.title ?? "Study",
+      title: quickNoteTitle.trim() || format(new Date(), "MMM d · Study note"),
+      content: quickNoteBody.trim(),
+      tags: parsedTags,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    setQuickNoteTitle("");
+    setQuickNoteTags("");
+    setQuickNoteBody("");
+  }
+
+  function handleHeaderPrimaryAction() {
     if (activeTab === "exams") setExamModal("new");
     else if (activeTab === "notes") setNoteModal("new");
+    else if (activeTab === "vestibulares") openNewVestibularForm();
     else setAssignmentModal("new");
   }
 
@@ -242,14 +479,14 @@ export default function School() {
       {/* Header */}
       <header className="flex flex-wrap items-center justify-between gap-3 rounded-3xl border-2 border-cocoa/35 bg-[#fdf3f6] px-5 py-4 shadow-cozy">
         <div className="space-y-0.5">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <h1 className="font-display text-2xl text-cocoa-800">Study hub</h1>
             <span className="inline-flex items-center gap-1 rounded-full border border-cocoa/25 bg-[#f7dbe4] px-2.5 py-0.5 font-display text-xs text-cocoa-800">
-              <GraduationCap size={13} /> School
+              <GraduationCap size={13} /> School &amp; Federais
             </span>
           </div>
           <p className="text-sm italic text-cocoa">
-            Courses, assignments, exams, grades &amp; study notes
+            Courses, assignments, exams, study notes &amp; ENEM / Vestibular prep
           </p>
         </div>
 
@@ -261,55 +498,105 @@ export default function School() {
           >
             <Plus size={15} /> Course
           </button>
-          <button
-            type="button"
-            className="cozy-btn"
-            onClick={openItemModalForCurrentTab}
-          >
+          <button type="button" className="cozy-btn" onClick={handleHeaderPrimaryAction}>
             <Plus size={16} />
             {activeTab === "exams"
               ? "Add exam"
               : activeTab === "notes"
               ? "Add note"
+              : activeTab === "vestibulares"
+              ? "Add vestibular"
               : "Add assignment"}
           </button>
         </div>
       </header>
 
-      {/* Course filter pills */}
-      <div className="flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          onClick={() => setSelectedCourseId("all")}
-          className={`rounded-full border px-3.5 py-1.5 font-display text-xs transition ${
-            selectedCourseId === "all"
-              ? "border-cocoa-800 bg-[#f2c6d4] text-cocoa-800 shadow-cozy"
-              : "border-cocoa/25 bg-[#fdf3f6] text-cocoa hover:bg-[#f7dbe4]"
-          }`}
-        >
-          All courses ({activeCourses.length})
-        </button>
+      {/* Primary Workspace Switcher */}
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-cocoa/20 bg-[#f7efe6] p-2">
+        <div className="flex flex-wrap gap-1.5">
+          <button
+            type="button"
+            onClick={() => setActiveTab("assignments")}
+            className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 font-display text-xs transition ${
+              activeTab === "assignments"
+                ? "border-cocoa-800 bg-[#f2c6d4] text-cocoa-800 shadow-cozy"
+                : "border-cocoa/20 bg-[#fdf3f6] text-cocoa hover:bg-[#f7dbe4]"
+            }`}
+          >
+            <BookOpen size={14} /> Assignments ({filteredAssignments.length})
+          </button>
 
-        {activeCourses.map((c) => {
-          const active = selectedCourseId === c.id;
-          return (
+          <button
+            type="button"
+            onClick={() => setActiveTab("exams")}
+            className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 font-display text-xs transition ${
+              activeTab === "exams"
+                ? "border-cocoa-800 bg-[#f2c6d4] text-cocoa-800 shadow-cozy"
+                : "border-cocoa/20 bg-[#fdf3f6] text-cocoa hover:bg-[#f7dbe4]"
+            }`}
+          >
+            <CalendarClock size={14} /> Exams ({filteredExams.length})
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab("notes")}
+            className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 font-display text-xs transition ${
+              activeTab === "notes"
+                ? "border-cocoa-800 bg-[#f2c6d4] text-cocoa-800 shadow-cozy"
+                : "border-cocoa/20 bg-[#fdf3f6] text-cocoa hover:bg-[#f7dbe4]"
+            }`}
+          >
+            <FileText size={14} /> Notes ({filteredNotes.length})
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab("vestibulares")}
+            className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 font-display text-xs transition ${
+              activeTab === "vestibulares"
+                ? "border-cocoa-800 bg-[#f2c6d4] text-cocoa-800 shadow-cozy"
+                : "border-cocoa/20 bg-[#fdf3f6] text-cocoa hover:bg-[#f7dbe4]"
+            }`}
+          >
+            <Compass size={14} /> Vestibulares &amp; ENEM
+          </button>
+        </div>
+
+        {activeTab !== "vestibulares" && (
+          <div className="flex flex-wrap items-center gap-1.5 px-1">
             <button
-              key={c.id}
               type="button"
-              onClick={() => setSelectedCourseId(c.id)}
-              style={{ backgroundColor: active ? c.color : undefined }}
-              className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 font-display text-xs transition ${
-                active
-                  ? "border-cocoa-800 text-cocoa-800 shadow-cozy"
-                  : "border-cocoa/25 bg-[#fdf3f6] text-cocoa hover:bg-[#f7dbe4]"
+              onClick={() => setSelectedCourseId("all")}
+              className={`rounded-full border px-3 py-1 font-display text-[11px] transition ${
+                selectedCourseId === "all"
+                  ? "border-cocoa-800 bg-cocoa-800 text-cream-50"
+                  : "border-cocoa/20 bg-[#fdf3f6] text-cocoa"
               }`}
             >
-              <span>{c.emoji}</span>
-              <span>{c.title}</span>
-              {c.code && <span className="opacity-70">· {c.code}</span>}
+              All ({activeCourses.length})
             </button>
-          );
-        })}
+            {activeCourses.map((c) => {
+              const active = selectedCourseId === c.id;
+              return (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => setSelectedCourseId(c.id)}
+                  style={{ backgroundColor: active ? c.color : undefined }}
+                  className={`inline-flex items-center gap-1 rounded-full border px-3 py-1 font-display text-[11px] transition ${
+                    active
+                      ? "border-cocoa-800 text-cocoa-800"
+                      : "border-cocoa/20 bg-[#fdf3f6] text-cocoa hover:bg-[#f7dbe4]"
+                  }`}
+                >
+                  <span>{c.emoji}</span>
+                  <span>{c.title}</span>
+                </button>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Overview stats */}
@@ -353,182 +640,622 @@ export default function School() {
         </div>
       </div>
 
-      {/* Main layout: Courses sidebar + Tabs workspace */}
-      <div className="grid items-start gap-4 lg:grid-cols-12">
-        {/* Left: Courses list */}
-        <aside className="space-y-3 lg:col-span-4">
-          <Band tone="gray">courses</Band>
-          <div className="space-y-2 rounded-3xl border-2 border-cocoa/35 bg-[#fdf3f6] p-3 shadow-cozy">
-            {activeCourses.length === 0 ? (
-              <div className="space-y-2 p-2">
-                <p className="text-xs text-cocoa-300">
-                  No courses yet. Create your first subject to start tracking.
-                </p>
-                <button
-                  type="button"
-                  onClick={() => setCourseModal("new")}
-                  className="rounded-xl border border-cocoa/35 bg-cream-50 px-3 py-1.5 font-display text-xs text-cocoa-800 shadow-cozy"
-                >
-                  + Create course
-                </button>
-              </div>
-            ) : (
-              activeCourses.map((course) => {
-                const cAssignments = assignmentsCol.items.filter((a) => a.courseId === course.id);
-                const cExams = examsCol.items.filter((e) => e.courseId === course.id);
-                const cAvg = calcGradeAverage([
-                  ...cAssignments.map((a) => ({
-                    score: a.score,
-                    maxScore: a.maxScore,
-                    weight: a.weight,
-                  })),
-                  ...cExams.map((e) => ({
-                    score: e.score,
-                    maxScore: e.maxScore,
-                    weight: e.weight,
-                  })),
-                ]);
-
-                return (
-                  <div
-                    key={course.id}
-                    className="flex items-center justify-between gap-2 rounded-2xl border border-cocoa/15 bg-cream-50 p-3"
+      {/* Vestibulares & ENEM dedicated view */}
+      {activeTab === "vestibulares" ? (
+        <div className="space-y-4">
+          {/* ENEM Score Calculator */}
+          <section className="overflow-hidden rounded-3xl border-2 border-cocoa/35 bg-[#fdf3f6] shadow-cozy">
+            <div className="dotted-bar flex flex-wrap items-center justify-between gap-2 bg-[#f2c6d4] px-4 py-2 text-cocoa-800">
+              <h2 className="flex items-center gap-1.5 font-display text-sm">
+                <Calculator size={15} /> Calculadora de Nota ENEM (Estimativa TRI + Redação)
+              </h2>
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                <span className="font-display">Pesos:</span>
+                {(
+                  [
+                    { id: "simple", label: "Média simples" },
+                    { id: "saude", label: "Saúde / Bio" },
+                    { id: "exatas", label: "Exatas / Eng" },
+                    { id: "humanas", label: "Humanas / Dir" },
+                  ] as const
+                ).map((w) => (
+                  <button
+                    key={w.id}
+                    type="button"
+                    onClick={() => setCourseWeightPreset(w.id)}
+                    className={`rounded-full border px-2.5 py-0.5 font-display transition ${
+                      courseWeightPreset === w.id
+                        ? "border-cocoa-800 bg-cocoa-800 text-cream-50"
+                        : "border-cocoa/25 bg-[#f7efe6] text-cocoa-800"
+                    }`}
                   >
-                    <button
-                      type="button"
-                      onClick={() => setSelectedCourseId(course.id)}
-                      className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
-                    >
-                      <span
-                        className="grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-cocoa/20 text-base"
-                        style={{ backgroundColor: course.color || "#f7dbe4" }}
-                      >
-                        {course.emoji}
-                      </span>
-                      <div className="min-w-0 flex-1">
-                        <div className="truncate font-display text-sm text-cocoa-800">
-                          {course.title}
-                        </div>
-                        <div className="truncate text-[11px] text-cocoa-300">
-                          {course.teacher || course.code || "Course"} ·{" "}
-                          {cAvg.percent !== null ? `${cAvg.percent}% avg` : "No grades"}
-                        </div>
-                      </div>
-                    </button>
-
-                    <button
-                      type="button"
-                      onClick={() => setCourseModal(course)}
-                      aria-label={`Edit ${course.title}`}
-                      className="rounded-lg p-1.5 text-cocoa-300 hover:bg-[#f7dbe4] hover:text-cocoa-800"
-                    >
-                      <Pencil size={14} />
-                    </button>
-                  </div>
-                );
-              })
-            )}
-          </div>
-        </aside>
-
-        {/* Right: Assignments / Exams / Study notes */}
-        <section className="space-y-3 lg:col-span-8">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap gap-1.5">
-              <button
-                type="button"
-                onClick={() => setActiveTab("assignments")}
-                className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 font-display text-xs transition ${
-                  activeTab === "assignments"
-                    ? "border-cocoa-800 bg-[#f2c6d4] text-cocoa-800 shadow-cozy"
-                    : "border-cocoa/20 bg-[#fdf3f6] text-cocoa-300 hover:text-cocoa-800"
-                }`}
-              >
-                <BookOpen size={14} /> Assignments ({filteredAssignments.length})
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActiveTab("exams")}
-                className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 font-display text-xs transition ${
-                  activeTab === "exams"
-                    ? "border-cocoa-800 bg-[#f2c6d4] text-cocoa-800 shadow-cozy"
-                    : "border-cocoa/20 bg-[#fdf3f6] text-cocoa-300 hover:text-cocoa-800"
-                }`}
-              >
-                <CalendarClock size={14} /> Exams ({filteredExams.length})
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActiveTab("notes")}
-                className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 font-display text-xs transition ${
-                  activeTab === "notes"
-                    ? "border-cocoa-800 bg-[#f2c6d4] text-cocoa-800 shadow-cozy"
-                    : "border-cocoa/20 bg-[#fdf3f6] text-cocoa-300 hover:text-cocoa-800"
-                }`}
-              >
-                <FileText size={14} /> Study notes ({filteredNotes.length})
-              </button>
+                    {w.label}
+                  </button>
+                ))}
+              </div>
             </div>
-          </div>
 
-          {/* Assignments Tab */}
-          {activeTab === "assignments" && (
-            <div className="overflow-hidden rounded-3xl border-2 border-cocoa/35 bg-[#fdf3f6] shadow-cozy">
-              <div className="dotted-bar flex items-center justify-between bg-[#f2c6d4] px-4 py-2 text-cocoa-800">
-                <h2 className="font-display text-sm">Assignments &amp; grades</h2>
+            <div className="grid gap-4 p-4 lg:grid-cols-12">
+              <div className="space-y-3 lg:col-span-7">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {ENEM_AREAS.map((area) => {
+                    const val =
+                      area.key === "ling"
+                        ? lingHits
+                        : area.key === "hum"
+                        ? humHits
+                        : area.key === "nat"
+                        ? natHits
+                        : matHits;
+                    const setter =
+                      area.key === "ling"
+                        ? setLingHits
+                        : area.key === "hum"
+                        ? setHumHits
+                        : area.key === "nat"
+                        ? setNatHits
+                        : setMatHits;
+
+                    return (
+                      <div
+                        key={area.key}
+                        className="rounded-2xl border border-cocoa/20 bg-[#f7efe6] p-3"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <label className="font-display text-xs text-cocoa-800">
+                            {area.shortLabel}
+                          </label>
+                          <span className="rounded-full bg-[#f7dbe4] px-2 py-0.5 font-display text-[11px] text-cocoa-800">
+                            {val}/45 acertos
+                          </span>
+                        </div>
+                        <input
+                          type="number"
+                          min={0}
+                          max={45}
+                          value={val}
+                          onChange={(e) =>
+                            setter(Math.max(0, Math.min(45, Number(e.target.value) || 0)))
+                          }
+                          className="cozy-input mt-2 text-xs"
+                        />
+                        <input
+                          type="range"
+                          min={0}
+                          max={45}
+                          value={val}
+                          onChange={(e) => setter(Number(e.target.value))}
+                          className="mt-2 w-full accent-[#c97490]"
+                        />
+                        <p className="mt-1 text-[11px] text-cocoa-300">{area.focusTip}</p>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="rounded-2xl border border-cocoa/20 bg-[#f7efe6] p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <label className="font-display text-xs text-cocoa-800">
+                      Redação (0 a 1000 pontos)
+                    </label>
+                    <span className="rounded-full bg-[#f7dbe4] px-2 py-0.5 font-display text-[11px] text-cocoa-800">
+                      {essayScore} pts
+                    </span>
+                  </div>
+                  <div className="mt-2 flex items-center gap-3">
+                    <input
+                      type="number"
+                      min={0}
+                      max={1000}
+                      step={20}
+                      value={essayScore}
+                      onChange={(e) =>
+                        setEssayScore(Math.max(0, Math.min(1000, Number(e.target.value) || 0)))
+                      }
+                      className="cozy-input w-32 text-xs"
+                    />
+                    <input
+                      type="range"
+                      min={0}
+                      max={1000}
+                      step={20}
+                      value={essayScore}
+                      onChange={(e) => setEssayScore(Number(e.target.value))}
+                      className="flex-1 accent-[#c97490]"
+                    />
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-col justify-between space-y-3 rounded-2xl border-2 border-cocoa/25 bg-[#f7efe6] p-4 lg:col-span-5">
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="font-display text-xs text-cocoa-800">
+                      Nota Estimada Final
+                    </span>
+                    <span className="rounded-full bg-[#fdf3f6] px-2.5 py-0.5 font-display text-[11px] text-cocoa">
+                      {enemEstimate.totalHits}/180 acertos
+                    </span>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2.5">
+                    <div className="rounded-2xl border border-cocoa/15 bg-[#fdf3f6] p-3 text-center">
+                      <div className="text-[11px] text-cocoa-300">Média simples</div>
+                      <div className="font-display text-2xl text-cocoa-800">
+                        {enemEstimate.simpleAvg.toFixed(1)}
+                      </div>
+                    </div>
+                    <div className="rounded-2xl border border-cocoa/15 bg-[#fdf3f6] p-3 text-center">
+                      <div className="text-[11px] text-cocoa-300">Média c/ pesos</div>
+                      <div className="font-display text-2xl text-cocoa-800">
+                        {enemEstimate.weightedAvg.toFixed(1)}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="space-y-1.5">
+                    {enemEstimate.areas.map((a) => (
+                      <div
+                        key={a.cfg.key}
+                        className="flex items-center justify-between rounded-xl border border-cocoa/15 bg-[#fdf3f6] px-3 py-1.5 text-xs"
+                      >
+                        <span className="font-display text-cocoa-800">
+                          {a.cfg.shortLabel} ({a.hits}/45)
+                        </span>
+                        <span className="font-display text-cocoa-800">
+                          ~{a.estimated}{" "}
+                          <span className="text-[11px] font-normal text-cocoa-300">
+                            ({a.min}–{a.max})
+                          </span>
+                        </span>
+                      </div>
+                    ))}
+                    <div className="flex items-center justify-between rounded-xl border border-cocoa/15 bg-[#fdf3f6] px-3 py-1.5 text-xs">
+                      <span className="font-display text-cocoa-800">Redação</span>
+                      <span className="font-display text-cocoa-800">{enemEstimate.redacao}</span>
+                    </div>
+                  </div>
+                </div>
+
+                <p className="rounded-xl border border-cocoa/15 bg-[#fdf3f6] p-2.5 text-[11px] leading-relaxed text-cocoa-300">
+                  Estimativa simulada com base em faixas de TRI e acertos. A nota oficial do ENEM
+                  depende da coerência das respostas e do desempenho geral dos candidatos na edição.
+                </p>
+              </div>
+            </div>
+          </section>
+
+          {/* Custom Vestibulares / Exams Manager + Resources */}
+          <div className="grid gap-4 lg:grid-cols-12">
+            {/* Vestibulares y Pruebas Personalizadas */}
+            <section className="overflow-hidden rounded-3xl border-2 border-cocoa/35 bg-[#fdf3f6] shadow-cozy lg:col-span-6">
+              <div className="dotted-bar flex items-center justify-between gap-2 bg-[#f2c6d4] px-4 py-2 text-cocoa-800">
+                <h2 className="font-display text-sm">
+                  Mis Vestibulares y Pruebas ({vestibularesCol.items.length})
+                </h2>
                 <button
                   type="button"
-                  onClick={() => setAssignmentModal("new")}
+                  onClick={() => {
+                    if (showVestibularForm) {
+                      setShowVestibularForm(false);
+                      setEditingVestibularId(null);
+                    } else {
+                      openNewVestibularForm();
+                    }
+                  }}
                   className="rounded-xl border border-cocoa/35 bg-cream-50 px-2.5 py-0.5 font-display text-[11px] text-cocoa-800 shadow-cozy"
                 >
-                  + New assignment
+                  {showVestibularForm ? "Cancelar" : "+ Agregar prueba"}
                 </button>
               </div>
 
-              <div className="space-y-2.5 p-4">
-                {filteredAssignments.length === 0 ? (
-                  <p className="text-xs italic text-cocoa-300">No assignments in this view.</p>
-                ) : (
-                  <ul className="space-y-2">
-                    {filteredAssignments.map((item) => {
-                      const course = courseMap.get(item.courseId);
-                      const done = item.status === "done";
-                      const hasGrade =
-                        typeof item.score === "number" &&
-                        typeof item.maxScore === "number" &&
-                        item.maxScore > 0;
+              <div className="space-y-3 p-4 text-xs">
+                {showVestibularForm && (
+                  <form
+                    onSubmit={handleSaveVestibular}
+                    className="space-y-2.5 rounded-2xl border border-cocoa/20 bg-[#f7efe6] p-3.5"
+                  >
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      <input
+                        className="cozy-input text-xs"
+                        placeholder="Nombre (ej. ENEM, UFPR, Unioeste)..."
+                        value={vestName}
+                        onChange={(e) => setVestName(e.target.value)}
+                        required
+                      />
+                      <select
+                        className="cozy-input text-xs"
+                        value={vestCategory}
+                        onChange={(e) =>
+                          setVestCategory(e.target.value as VestibularExamItem["category"])
+                        }
+                      >
+                        <option value="ENEM / SiSU">ENEM / SiSU</option>
+                        <option value="Federal">Federal</option>
+                        <option value="Estadual">Estadual</option>
+                        <option value="Simulado">Simulado</option>
+                      </select>
+                    </div>
 
-                      return (
-                        <li
-                          key={item.id}
-                          className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-cocoa/15 bg-cream-50 px-3.5 py-2.5 text-sm"
-                        >
-                          <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      <input
+                        className="cozy-input text-xs"
+                        placeholder="Fecha(s) de prueba (ej. 08/11 y 15/11)..."
+                        value={vestExamDate}
+                        onChange={(e) => setVestExamDate(e.target.value)}
+                        required
+                      />
+                      <input
+                        className="cozy-input text-xs"
+                        placeholder="Inscripciones / edital (opcional)..."
+                        value={vestRegistration}
+                        onChange={(e) => setVestRegistration(e.target.value)}
+                      />
+                    </div>
+
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      <input
+                        className="cozy-input text-xs"
+                        placeholder="Resultado / llamada (opcional)..."
+                        value={vestResultDate}
+                        onChange={(e) => setVestResultDate(e.target.value)}
+                      />
+                      <input
+                        className="cozy-input text-xs"
+                        placeholder="Sede, campus o link del edital..."
+                        value={vestLocation}
+                        onChange={(e) => setVestLocation(e.target.value)}
+                      />
+                    </div>
+
+                    <textarea
+                      rows={4}
+                      className="w-full rounded-2xl border-2 border-cocoa/35 bg-cream-50 px-3.5 py-2 text-xs text-cocoa-800 outline-none focus:border-leaf"
+                      placeholder="Estructura de la prueba, pesos, redacción, temas o notas..."
+                      value={vestDetails}
+                      onChange={(e) => setVestDetails(e.target.value)}
+                    />
+
+                    <div className="flex justify-end gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setShowVestibularForm(false);
+                          setEditingVestibularId(null);
+                        }}
+                        className="rounded-xl border border-cocoa/25 bg-[#fdf3f6] px-3 py-1 font-display text-xs text-cocoa-800"
+                      >
+                        Cancelar
+                      </button>
+                      <button type="submit" className="cozy-btn !px-3.5 !py-1.5 text-xs">
+                        <Plus size={13} />{" "}
+                        {editingVestibularId ? "Guardar cambios" : "Guardar prueba"}
+                      </button>
+                    </div>
+                  </form>
+                )}
+
+                {vestibularesCol.items.length === 0 ? (
+                  <div className="rounded-2xl border border-dashed border-cocoa/25 bg-[#f7efe6] p-4 text-center">
+                    <p className="font-display text-cocoa-800">
+                      Aún no agregaste vestibulares o pruebas
+                    </p>
+                    <p className="mt-1 text-[11px] text-cocoa-300">
+                      Haz clic en &ldquo;+ Agregar prueba&rdquo; para cargar fechas, inscripciones,
+                      sedes y detalles.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-2.5">
+                    {vestibularesCol.items.map((item) => (
+                      <article
+                        key={item.id}
+                        className="space-y-1.5 rounded-2xl border border-cocoa/15 bg-[#f7efe6] p-3.5"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-display text-sm text-cocoa-800">
+                                {item.name}
+                              </span>
+                              <span className="rounded-full bg-[#f7dbe4] px-2 py-0.5 font-display text-[10px] text-cocoa-800">
+                                {item.category}
+                              </span>
+                            </div>
+                            <p className="mt-1 font-display text-xs text-cocoa-800">
+                              Prueba: {item.examDateText}
+                            </p>
+                          </div>
+
+                          <div className="flex shrink-0 items-center gap-2">
                             <button
                               type="button"
-                              onClick={() => cycleAssignmentStatus(item)}
-                              aria-label="Toggle assignment status"
-                              className="shrink-0"
+                              onClick={() => openEditVestibularForm(item)}
+                              aria-label={`Editar ${item.name}`}
+                              className="text-cocoa-300 hover:text-cocoa-800"
                             >
-                              {done ? (
-                                <CheckCircle2 size={18} className="text-[#c97490]" />
-                              ) : (
-                                <Circle size={18} className="text-cocoa-300" />
-                              )}
+                              <Pencil size={13} />
                             </button>
+                            <button
+                              type="button"
+                              onClick={() => vestibularesCol.remove(item.id)}
+                              aria-label={`Eliminar ${item.name}`}
+                              className="text-cocoa-300 hover:text-berry"
+                            >
+                              <Trash2 size={13} />
+                            </button>
+                          </div>
+                        </div>
 
-                            <div className="min-w-0 flex-1">
-                              <div
-                                className={`truncate ${
-                                  done
-                                    ? "text-cocoa-300 line-through"
-                                    : "font-display text-cocoa-800"
-                                }`}
+                        {item.registrationInfo && (
+                          <p className="text-[11px] text-cocoa">
+                            <span className="font-display text-cocoa-800">Inscripciones:</span>{" "}
+                            {item.registrationInfo}
+                          </p>
+                        )}
+                        {item.resultDateText && (
+                          <p className="text-[11px] text-cocoa">
+                            <span className="font-display text-cocoa-800">Resultado:</span>{" "}
+                            {item.resultDateText}
+                          </p>
+                        )}
+                        {item.locationOrLink && (
+                          <p className="break-all text-[11px] text-cocoa">
+                            <span className="font-display text-cocoa-800">Sede / Edital:</span>{" "}
+                            {item.locationOrLink}
+                          </p>
+                        )}
+                        {item.details && (
+                          <p className="whitespace-pre-line rounded-xl border border-cocoa/10 bg-[#fdf3f6] p-2.5 text-[11px] text-cocoa">
+                            {item.details}
+                          </p>
+                        )}
+                      </article>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </section>
+
+            {/* Resources & Strategy */}
+            <section className="overflow-hidden rounded-3xl border-2 border-cocoa/35 bg-[#fdf3f6] shadow-cozy lg:col-span-6">
+              <div className="dotted-bar bg-[#f2c6d4] px-4 py-2 font-display text-sm text-cocoa-800">
+                <span className="inline-flex items-center gap-1.5">
+                  <Sparkles size={14} /> Recursos &amp; Estratégia para Federais
+                </span>
+              </div>
+              <div className="space-y-2.5 p-4 text-xs">
+                <div className="rounded-2xl border border-cocoa/15 bg-[#f7efe6] p-3">
+                  <div className="font-display text-cocoa-800">Recursos essenciais de estudo</div>
+                  <ul className="mt-1 space-y-1 text-cocoa">
+                    <li>• Provas anteriores e gabaritos oficiais do INEP e das bancas da sua região.</li>
+                    <li>• Redações nota 1000 comentadas e cartilhas de correção por competência.</li>
+                    <li>• Cronograma de revisão espaçada (24h, 7 dias, 30 dias) + caderno de erros.</li>
+                  </ul>
+                </div>
+
+                <div className="rounded-2xl border border-cocoa/15 bg-[#f7efe6] p-3">
+                  <div className="font-display text-cocoa-800">Estratégia de aprovação</div>
+                  <ul className="mt-1 space-y-1 text-cocoa">
+                    <li>
+                      • <span className="font-display text-cocoa-800">TRI inteligente:</span> no
+                      ENEM, garanta as questões básicas e médias antes de gastar 15 minutos numa
+                      difícil.
+                    </li>
+                    <li>
+                      • <span className="font-display text-cocoa-800">Pesos do curso:</span> calcule
+                      a média ponderada da universidade federal alvo antes de priorizar matérias.
+                    </li>
+                    <li>
+                      • <span className="font-display text-cocoa-800">Simulados reais:</span> treine
+                      o tempo de prova (5h30 no 1º dia e 5h no 2º dia, incluindo cartão-resposta).
+                    </li>
+                  </ul>
+                </div>
+              </div>
+            </section>
+          </div>
+        </div>
+      ) : (
+        /* Main layout: Courses sidebar + Tabs workspace */
+        <div className="grid items-start gap-4 lg:grid-cols-12">
+          <aside className="space-y-3 lg:col-span-4">
+            <Band tone="gray">courses</Band>
+            <div className="space-y-2 rounded-3xl border-2 border-cocoa/35 bg-[#fdf3f6] p-3 shadow-cozy">
+              {activeCourses.length === 0 ? (
+                <div className="space-y-2 p-2">
+                  <p className="text-xs text-cocoa-300">
+                    No courses yet. Create your first subject to start tracking.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setCourseModal("new")}
+                    className="rounded-xl border border-cocoa/35 bg-cream-50 px-3 py-1.5 font-display text-xs text-cocoa-800 shadow-cozy"
+                  >
+                    + Create course
+                  </button>
+                </div>
+              ) : (
+                activeCourses.map((course) => {
+                  const cAssignments = assignmentsCol.items.filter((a) => a.courseId === course.id);
+                  const cExams = examsCol.items.filter((e) => e.courseId === course.id);
+                  const cAvg = calcGradeAverage([
+                    ...cAssignments.map((a) => ({
+                      score: a.score,
+                      maxScore: a.maxScore,
+                      weight: a.weight,
+                    })),
+                    ...cExams.map((e) => ({
+                      score: e.score,
+                      maxScore: e.maxScore,
+                      weight: e.weight,
+                    })),
+                  ]);
+
+                  return (
+                    <div
+                      key={course.id}
+                      className="flex items-center justify-between gap-2 rounded-2xl border border-cocoa/15 bg-cream-50 p-3"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setSelectedCourseId(course.id)}
+                        className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                      >
+                        <span
+                          className="grid h-9 w-9 shrink-0 place-items-center rounded-xl border border-cocoa/20 text-base"
+                          style={{ backgroundColor: course.color || "#f7dbe4" }}
+                        >
+                          {course.emoji}
+                        </span>
+                        <div className="min-w-0 flex-1">
+                          <div className="truncate font-display text-sm text-cocoa-800">
+                            {course.title}
+                          </div>
+                          <div className="truncate text-[11px] text-cocoa-300">
+                            {course.teacher || course.code || "Course"} ·{" "}
+                            {cAvg.percent !== null ? `${cAvg.percent}% avg` : "No grades"}
+                          </div>
+                        </div>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => setCourseModal(course)}
+                        aria-label={`Edit ${course.title}`}
+                        className="rounded-lg p-1.5 text-cocoa-300 hover:bg-[#f7dbe4] hover:text-cocoa-800"
+                      >
+                        <Pencil size={14} />
+                      </button>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </aside>
+
+          <section className="space-y-3 lg:col-span-8">
+            {/* Assignments Tab */}
+            {activeTab === "assignments" && (
+              <div className="overflow-hidden rounded-3xl border-2 border-cocoa/35 bg-[#fdf3f6] shadow-cozy">
+                <div className="dotted-bar flex items-center justify-between bg-[#f2c6d4] px-4 py-2 text-cocoa-800">
+                  <h2 className="font-display text-sm">Assignments &amp; grades</h2>
+                </div>
+
+                <div className="space-y-2.5 p-4">
+                  {filteredAssignments.length === 0 ? (
+                    <p className="text-xs italic text-cocoa-300">No assignments in this view.</p>
+                  ) : (
+                    <ul className="space-y-2">
+                      {filteredAssignments.map((item) => {
+                        const course = courseMap.get(item.courseId);
+                        const done = item.status === "done";
+                        const hasGrade =
+                          typeof item.score === "number" &&
+                          typeof item.maxScore === "number" &&
+                          item.maxScore > 0;
+
+                        return (
+                          <li
+                            key={item.id}
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-cocoa/15 bg-cream-50 px-3.5 py-2.5 text-sm"
+                          >
+                            <div className="flex min-w-0 flex-1 items-center gap-2.5">
+                              <button
+                                type="button"
+                                onClick={() => cycleAssignmentStatus(item)}
+                                aria-label="Toggle assignment status"
+                                className="shrink-0"
                               >
-                                {item.title}
+                                {done ? (
+                                  <CheckCircle2 size={18} className="text-[#c97490]" />
+                                ) : (
+                                  <Circle size={18} className="text-cocoa-300" />
+                                )}
+                              </button>
+
+                              <div className="min-w-0 flex-1">
+                                <div
+                                  className={`truncate ${
+                                    done
+                                      ? "text-cocoa-300 line-through"
+                                      : "font-display text-cocoa-800"
+                                  }`}
+                                >
+                                  {item.title}
+                                </div>
+                                <div className="flex flex-wrap items-center gap-2 text-[11px] text-cocoa-300">
+                                  {course ? (
+                                    <span
+                                      className="rounded-full px-2 py-0.5 font-display text-cocoa-800"
+                                      style={{ backgroundColor: course.color || "#f7dbe4" }}
+                                    >
+                                      {course.emoji} {course.title}
+                                    </span>
+                                  ) : (
+                                    item.courseName && (
+                                      <span className="rounded-full bg-[#f7dbe4] px-2 py-0.5 font-display text-cocoa-800">
+                                        {item.courseName}
+                                      </span>
+                                    )
+                                  )}
+                                  <span>Status: {item.status}</span>
+                                  {item.dueDate && (
+                                    <span>Due {format(item.dueDate.toDate(), "MMM d")}</span>
+                                  )}
+                                </div>
                               </div>
+                            </div>
+
+                            <div className="flex items-center gap-2">
+                              {hasGrade && (
+                                <span className="rounded-full bg-[#fdf3f6] px-2.5 py-0.5 font-display text-xs text-cocoa-800">
+                                  {item.score}/{item.maxScore}
+                                </span>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => setAssignmentModal(item)}
+                                className="text-xs text-cocoa-300 hover:text-cocoa-800"
+                              >
+                                Edit
+                              </button>
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Exams Tab */}
+            {activeTab === "exams" && (
+              <div className="overflow-hidden rounded-3xl border-2 border-cocoa/35 bg-[#fdf3f6] shadow-cozy">
+                <div className="dotted-bar flex items-center justify-between bg-[#f2c6d4] px-4 py-2 text-cocoa-800">
+                  <h2 className="font-display text-sm">Exam dates &amp; results</h2>
+                </div>
+
+                <div className="space-y-2.5 p-4">
+                  {filteredExams.length === 0 ? (
+                    <p className="text-xs italic text-cocoa-300">No exams scheduled in this view.</p>
+                  ) : (
+                    <ul className="space-y-2">
+                      {filteredExams.map((ex) => {
+                        const course = courseMap.get(ex.courseId);
+                        const hasGrade =
+                          typeof ex.score === "number" &&
+                          typeof ex.maxScore === "number" &&
+                          ex.maxScore > 0;
+
+                        return (
+                          <li
+                            key={ex.id}
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-cocoa/15 bg-cream-50 px-3.5 py-2.5 text-sm"
+                          >
+                            <div className="min-w-0 flex-1">
+                              <div className="font-display text-cocoa-800">{ex.title}</div>
                               <div className="flex flex-wrap items-center gap-2 text-[11px] text-cocoa-300">
                                 {course ? (
                                   <span
@@ -538,215 +1265,173 @@ export default function School() {
                                     {course.emoji} {course.title}
                                   </span>
                                 ) : (
-                                  item.courseName && (
+                                  ex.courseName && (
                                     <span className="rounded-full bg-[#f7dbe4] px-2 py-0.5 font-display text-cocoa-800">
-                                      {item.courseName}
+                                      {ex.courseName}
                                     </span>
                                   )
                                 )}
-                                <span>Status: {item.status}</span>
-                                {item.dueDate && (
-                                  <span>Due {format(item.dueDate.toDate(), "MMM d")}</span>
-                                )}
+                                <span>{format(ex.examDate.toDate(), "EEE, MMM d, yyyy")}</span>
+                                {ex.location && <span>· {ex.location}</span>}
                               </div>
-                            </div>
-                          </div>
-
-                          <div className="flex items-center gap-2">
-                            {hasGrade && (
-                              <span className="rounded-full bg-[#fdf3f6] px-2.5 py-0.5 font-display text-xs text-cocoa-800">
-                                {item.score}/{item.maxScore}
-                              </span>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => setAssignmentModal(item)}
-                              className="text-xs text-cocoa-300 hover:text-cocoa-800"
-                            >
-                              Edit
-                            </button>
-                          </div>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* Exams Tab */}
-          {activeTab === "exams" && (
-            <div className="overflow-hidden rounded-3xl border-2 border-cocoa/35 bg-[#fdf3f6] shadow-cozy">
-              <div className="dotted-bar flex items-center justify-between bg-[#f2c6d4] px-4 py-2 text-cocoa-800">
-                <h2 className="font-display text-sm">Exam dates &amp; results</h2>
-                <button
-                  type="button"
-                  onClick={() => setExamModal("new")}
-                  className="rounded-xl border border-cocoa/35 bg-cream-50 px-2.5 py-0.5 font-display text-[11px] text-cocoa-800 shadow-cozy"
-                >
-                  + New exam
-                </button>
-              </div>
-
-              <div className="space-y-2.5 p-4">
-                {filteredExams.length === 0 ? (
-                  <p className="text-xs italic text-cocoa-300">No exams scheduled in this view.</p>
-                ) : (
-                  <ul className="space-y-2">
-                    {filteredExams.map((ex) => {
-                      const course = courseMap.get(ex.courseId);
-                      const hasGrade =
-                        typeof ex.score === "number" &&
-                        typeof ex.maxScore === "number" &&
-                        ex.maxScore > 0;
-
-                      return (
-                        <li
-                          key={ex.id}
-                          className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-cocoa/15 bg-cream-50 px-3.5 py-2.5 text-sm"
-                        >
-                          <div className="min-w-0 flex-1">
-                            <div className="font-display text-cocoa-800">{ex.title}</div>
-                            <div className="flex flex-wrap items-center gap-2 text-[11px] text-cocoa-300">
-                              {course ? (
-                                <span
-                                  className="rounded-full px-2 py-0.5 font-display text-cocoa-800"
-                                  style={{ backgroundColor: course.color || "#f7dbe4" }}
-                                >
-                                  {course.emoji} {course.title}
-                                </span>
-                              ) : (
-                                ex.courseName && (
-                                  <span className="rounded-full bg-[#f7dbe4] px-2 py-0.5 font-display text-cocoa-800">
-                                    {ex.courseName}
-                                  </span>
-                                )
+                              {ex.topics && (
+                                <p className="mt-1 text-xs text-cocoa">{ex.topics}</p>
                               )}
-                              <span>{format(ex.examDate.toDate(), "EEE, MMM d, yyyy")}</span>
-                              {ex.location && <span>· {ex.location}</span>}
                             </div>
-                            {ex.topics && (
-                              <p className="mt-1 text-xs text-cocoa">{ex.topics}</p>
-                            )}
-                          </div>
 
-                          <div className="flex items-center gap-2">
-                            {hasGrade && (
-                              <span className="rounded-full bg-[#fdf3f6] px-2.5 py-0.5 font-display text-xs text-cocoa-800">
-                                {ex.score}/{ex.maxScore}
-                              </span>
-                            )}
-                            <button
-                              type="button"
-                              onClick={() => setExamModal(ex)}
-                              className="text-xs text-cocoa-300 hover:text-cocoa-800"
-                            >
-                              Edit
-                            </button>
-                          </div>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                )}
-              </div>
-            </div>
-          )}
-
-          {/* Study Notes Repository Tab */}
-          {activeTab === "notes" && (
-            <div className="overflow-hidden rounded-3xl border-2 border-cocoa/35 bg-[#fdf3f6] shadow-cozy">
-              <div className="dotted-bar flex items-center justify-between bg-[#f2c6d4] px-4 py-2 text-cocoa-800">
-                <h2 className="font-display text-sm">Study notes repository</h2>
-                <button
-                  type="button"
-                  onClick={() => setNoteModal("new")}
-                  className="rounded-xl border border-cocoa/35 bg-cream-50 px-2.5 py-0.5 font-display text-[11px] text-cocoa-800 shadow-cozy"
-                >
-                  + New study note
-                </button>
-              </div>
-
-              <div className="space-y-3 p-4">
-                <div className="relative">
-                  <Search
-                    size={15}
-                    className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-cocoa-300"
-                  />
-                  <input
-                    className="cozy-input !pl-9 text-xs"
-                    placeholder="Search notes by title, content, or tag..."
-                    value={noteQuery}
-                    onChange={(e) => setNoteQuery(e.target.value)}
-                  />
-                </div>
-
-                {filteredNotes.length === 0 ? (
-                  <p className="text-xs italic text-cocoa-300">No study notes found.</p>
-                ) : (
-                  <div className="grid gap-2.5 sm:grid-cols-2">
-                    {filteredNotes.map((note) => {
-                      const course = courseMap.get(note.courseId);
-                      return (
-                        <article
-                          key={note.id}
-                          className="flex flex-col justify-between rounded-2xl border border-cocoa/15 bg-cream-50 p-3.5"
-                        >
-                          <div>
-                            <div className="flex items-start justify-between gap-2">
-                              <h3 className="font-display text-sm text-cocoa-800">{note.title}</h3>
+                            <div className="flex items-center gap-2">
+                              {hasGrade && (
+                                <span className="rounded-full bg-[#fdf3f6] px-2.5 py-0.5 font-display text-xs text-cocoa-800">
+                                  {ex.score}/{ex.maxScore}
+                                </span>
+                              )}
                               <button
                                 type="button"
-                                onClick={() => setNoteModal(note)}
+                                onClick={() => setExamModal(ex)}
                                 className="text-xs text-cocoa-300 hover:text-cocoa-800"
                               >
                                 Edit
                               </button>
                             </div>
-
-                            {course ? (
-                              <span
-                                className="mt-1 inline-block rounded-full px-2 py-0.5 font-display text-[10px] text-cocoa-800"
-                                style={{ backgroundColor: course.color || "#f7dbe4" }}
-                              >
-                                {course.emoji} {course.title}
-                              </span>
-                            ) : (
-                              note.courseName && (
-                                <span className="mt-1 inline-block rounded-full bg-[#f7dbe4] px-2 py-0.5 font-display text-[10px] text-cocoa-800">
-                                  {note.courseName}
-                                </span>
-                              )
-                            )}
-
-                            <p className="mt-2 whitespace-pre-line text-xs text-cocoa line-clamp-4">
-                              {note.content}
-                            </p>
-                          </div>
-
-                          {note.tags && note.tags.length > 0 && (
-                            <div className="mt-3 flex flex-wrap gap-1">
-                              {note.tags.map((tag) => (
-                                <span
-                                  key={tag}
-                                  className="rounded-full bg-[#fdf3f6] px-2 py-0.5 text-[10px] text-cocoa-300"
-                                >
-                                  #{tag}
-                                </span>
-                              ))}
-                            </div>
-                          )}
-                        </article>
-                      );
-                    })}
-                  </div>
-                )}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  )}
+                </div>
               </div>
-            </div>
-          )}
-        </section>
-      </div>
+            )}
+
+            {/* Study Notes Repository Tab (square textarea box) */}
+            {activeTab === "notes" && (
+              <div className="overflow-hidden rounded-3xl border-2 border-cocoa/35 bg-[#fdf3f6] shadow-cozy">
+                <div className="dotted-bar flex items-center justify-between bg-[#f2c6d4] px-4 py-2 text-cocoa-800">
+                  <h2 className="font-display text-sm">Study notes repository</h2>
+                </div>
+
+                <div className="space-y-4 p-4">
+                  <form
+                    onSubmit={handleQuickNoteSubmit}
+                    className="space-y-2.5 rounded-2xl border-2 border-cocoa/25 bg-[#f7efe6] p-3.5"
+                  >
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      <input
+                        className="cozy-input text-xs"
+                        placeholder="Note title..."
+                        value={quickNoteTitle}
+                        onChange={(e) => setQuickNoteTitle(e.target.value)}
+                      />
+                      <input
+                        className="cozy-input text-xs"
+                        placeholder="Tags (comma separated, e.g. enem, historia)..."
+                        value={quickNoteTags}
+                        onChange={(e) => setQuickNoteTags(e.target.value)}
+                      />
+                    </div>
+                    <textarea
+                      rows={5}
+                      className="w-full rounded-2xl border-2 border-cocoa/35 bg-cream-50 px-3.5 py-2.5 text-xs text-cocoa-800 outline-none focus:border-leaf"
+                      placeholder="Write your study note here in a spacious box..."
+                      value={quickNoteBody}
+                      onChange={(e) => setQuickNoteBody(e.target.value)}
+                      required
+                    />
+                    <div className="flex justify-end">
+                      <button type="submit" className="cozy-btn !px-3.5 !py-1.5 text-xs">
+                        <Plus size={14} /> Save note
+                      </button>
+                    </div>
+                  </form>
+
+                  <div className="relative">
+                    <Search
+                      size={15}
+                      className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-cocoa-300"
+                    />
+                    <input
+                      className="cozy-input !pl-9 text-xs"
+                      placeholder="Search notes by title, content, or tag..."
+                      value={noteQuery}
+                      onChange={(e) => setNoteQuery(e.target.value)}
+                    />
+                  </div>
+
+                  {filteredNotes.length === 0 ? (
+                    <p className="text-xs italic text-cocoa-300">No study notes found.</p>
+                  ) : (
+                    <div className="grid gap-2.5 sm:grid-cols-2">
+                      {filteredNotes.map((note) => {
+                        const course = courseMap.get(note.courseId);
+                        return (
+                          <article
+                            key={note.id}
+                            className="flex flex-col justify-between rounded-2xl border border-cocoa/15 bg-cream-50 p-3.5"
+                          >
+                            <div>
+                              <div className="flex items-start justify-between gap-2">
+                                <h3 className="font-display text-sm text-cocoa-800">{note.title}</h3>
+                                <div className="flex items-center gap-2">
+                                  <button
+                                    type="button"
+                                    onClick={() => setNoteModal(note)}
+                                    className="text-xs text-cocoa-300 hover:text-cocoa-800"
+                                  >
+                                    Edit
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => notesCol.remove(note.id)}
+                                    aria-label="Delete note"
+                                    className="text-cocoa-300 hover:text-berry"
+                                  >
+                                    <Trash2 size={12} />
+                                  </button>
+                                </div>
+                              </div>
+
+                              {course ? (
+                                <span
+                                  className="mt-1 inline-block rounded-full px-2 py-0.5 font-display text-[10px] text-cocoa-800"
+                                  style={{ backgroundColor: course.color || "#f7dbe4" }}
+                                >
+                                  {course.emoji} {course.title}
+                                </span>
+                              ) : (
+                                note.courseName && (
+                                  <span className="mt-1 inline-block rounded-full bg-[#f7dbe4] px-2 py-0.5 font-display text-[10px] text-cocoa-800">
+                                    {note.courseName}
+                                  </span>
+                                )
+                              )}
+
+                              <p className="mt-2 line-clamp-4 whitespace-pre-line text-xs text-cocoa">
+                                {note.content}
+                              </p>
+                            </div>
+
+                            {note.tags && note.tags.length > 0 && (
+                              <div className="mt-3 flex flex-wrap gap-1">
+                                {note.tags.map((tag) => (
+                                  <span
+                                    key={tag}
+                                    className="rounded-full bg-[#fdf3f6] px-2 py-0.5 text-[10px] text-cocoa-300"
+                                  >
+                                    #{tag}
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                          </article>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+          </section>
+        </div>
+      )}
 
       {/* Course Modal */}
       {courseModal && (
@@ -758,9 +1443,12 @@ export default function School() {
             else await coursesCol.update(courseModal.id, data);
           }}
           onDelete={
-            courseModal !== "new"
-              ? async () => await coursesCol.remove(courseModal.id)
-              : undefined
+            courseModal === "new"
+              ? undefined
+              : async () => {
+                  await coursesCol.remove(courseModal.id);
+                  if (selectedCourseId === courseModal.id) setSelectedCourseId("all");
+                }
           }
         />
       )}
@@ -768,20 +1456,27 @@ export default function School() {
       {/* Assignment Modal */}
       {assignmentModal && (
         <AssignmentModal
-          assignment={assignmentModal === "new" ? null : assignmentModal}
           courses={activeCourses}
           defaultCourseId={defaultCourseId}
+          item={assignmentModal === "new" ? null : assignmentModal}
           onClose={() => setAssignmentModal(null)}
-          onSave={async (data) => {
-            const resolvedId = await ensureCourseId(data.courseId, data.courseName);
-            const payload: Assignment = { ...data, courseId: resolvedId };
+          onSave={async (data, inlineCourseName) => {
+            const cid = await ensureCourseId(data.courseId, inlineCourseName);
+            const cObj = courseMap.get(cid);
+            const payload = {
+              ...data,
+              courseId: cid,
+              courseName: cObj?.title ?? inlineCourseName ?? "",
+            };
             if (assignmentModal === "new") await assignmentsCol.add(payload);
             else await assignmentsCol.update(assignmentModal.id, payload);
           }}
           onDelete={
-            assignmentModal !== "new"
-              ? async () => await assignmentsCol.remove(assignmentModal.id)
-              : undefined
+            assignmentModal === "new"
+              ? undefined
+              : async () => {
+                  await assignmentsCol.remove(assignmentModal.id);
+                }
           }
         />
       )}
@@ -789,37 +1484,59 @@ export default function School() {
       {/* Exam Modal */}
       {examModal && (
         <ExamModal
-          exam={examModal === "new" ? null : examModal}
           courses={activeCourses}
           defaultCourseId={defaultCourseId}
+          item={examModal === "new" ? null : examModal}
           onClose={() => setExamModal(null)}
-          onSave={async (data) => {
-            const resolvedId = await ensureCourseId(data.courseId, data.courseName);
-            const payload: Exam = { ...data, courseId: resolvedId };
+          onSave={async (data, inlineCourseName) => {
+            const cid = await ensureCourseId(data.courseId, inlineCourseName);
+            const cObj = courseMap.get(cid);
+            const payload = {
+              ...data,
+              courseId: cid,
+              courseName: cObj?.title ?? inlineCourseName ?? "",
+            };
             if (examModal === "new") await examsCol.add(payload);
             else await examsCol.update(examModal.id, payload);
           }}
           onDelete={
-            examModal !== "new" ? async () => await examsCol.remove(examModal.id) : undefined
+            examModal === "new"
+              ? undefined
+              : async () => {
+                  await examsCol.remove(examModal.id);
+                }
           }
         />
       )}
 
-      {/* Study Note Modal */}
+      {/* Note Modal (square textarea) */}
       {noteModal && (
-        <StudyNoteModal
-          note={noteModal === "new" ? null : noteModal}
+        <NoteModal
           courses={activeCourses}
           defaultCourseId={defaultCourseId}
+          item={noteModal === "new" ? null : noteModal}
           onClose={() => setNoteModal(null)}
-          onSave={async (data) => {
-            const resolvedId = await ensureCourseId(data.courseId, data.courseName);
-            const payload: StudyNote = { ...data, courseId: resolvedId };
-            if (noteModal === "new") await notesCol.add(payload);
-            else await notesCol.update(noteModal.id, payload);
+          onSave={async (data, inlineCourseName) => {
+            const cid = await ensureCourseId(data.courseId, inlineCourseName);
+            const cObj = courseMap.get(cid);
+            const payload = {
+              ...data,
+              courseId: cid,
+              courseName: cObj?.title ?? inlineCourseName ?? "",
+              updatedAt: Timestamp.now(),
+            };
+            if (noteModal === "new") {
+              await notesCol.add({ ...payload, createdAt: Timestamp.now() });
+            } else {
+              await notesCol.update(noteModal.id, payload);
+            }
           }}
           onDelete={
-            noteModal !== "new" ? async () => await notesCol.remove(noteModal.id) : undefined
+            noteModal === "new"
+              ? undefined
+              : async () => {
+                  await notesCol.remove(noteModal.id);
+                }
           }
         />
       )}
@@ -827,35 +1544,7 @@ export default function School() {
   );
 }
 
-function ModalShell({
-  title,
-  onClose,
-  children,
-}: {
-  title: string;
-  onClose: () => void;
-  children: React.ReactNode;
-}) {
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-cocoa-800/40 p-3 sm:p-4"
-      onClick={onClose}
-    >
-      <div
-        onClick={(e) => e.stopPropagation()}
-        className="cozy-card flex max-h-[90vh] w-full max-w-md flex-col overflow-hidden"
-      >
-        <div className="dotted-bar flex shrink-0 items-center justify-between bg-[#f2c6d4] px-4 py-2.5 text-cocoa-800">
-          <h3 className="font-display text-sm">{title}</h3>
-          <button type="button" onClick={onClose} aria-label="Close">
-            <X size={18} />
-          </button>
-        </div>
-        <div className="overflow-y-auto p-4">{children}</div>
-      </div>
-    </div>
-  );
-}
+/* ==================== MODALS ==================== */
 
 function CourseModal({
   course,
@@ -873,189 +1562,178 @@ function CourseModal({
   const [teacher, setTeacher] = useState(course?.teacher ?? "");
   const [emoji, setEmoji] = useState(course?.emoji ?? "📘");
   const [color, setColor] = useState(course?.color ?? COURSE_COLORS[0].hex);
-  const [busy, setBusy] = useState(false);
 
-  async function handleSubmit(e: FormEvent) {
+  async function submit(e: FormEvent) {
     e.preventDefault();
-    if (!title.trim() || busy) return;
-    setBusy(true);
-    try {
-      await onSave({
-        title: title.trim(),
-        code: code.trim(),
-        teacher: teacher.trim(),
-        emoji: emoji.trim() || "📘",
-        color,
-        archived: false,
-      });
-      onClose();
-    } finally {
-      setBusy(false);
-    }
+    if (!title.trim()) return;
+    await onSave({
+      title: title.trim(),
+      code: code.trim(),
+      teacher: teacher.trim(),
+      emoji: emoji.trim() || "📘",
+      color,
+      archived: course?.archived ?? false,
+      createdAt: course?.createdAt ?? Timestamp.now(),
+    });
+    onClose();
   }
 
   return (
-    <ModalShell title={course ? "Edit course" : "New course"} onClose={onClose}>
-      <form onSubmit={handleSubmit} className="space-y-3">
-        <div className="grid grid-cols-[72px_1fr] gap-2">
-          <div>
-            <label className="mb-1 block font-display text-xs text-cocoa">Icon</label>
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-cocoa-800/40 p-4"
+      onClick={onClose}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="cozy-card w-full max-w-md overflow-hidden"
+      >
+        <div className="dotted-bar flex items-center justify-between bg-[#f2c6d4] px-4 py-2.5 text-cocoa-800">
+          <h3 className="font-display text-sm">{course ? "Edit course" : "New course"}</h3>
+          <button type="button" onClick={onClose}>
+            <X size={18} />
+          </button>
+        </div>
+        <form onSubmit={submit} className="space-y-3 bg-[#f7efe6] p-4">
+          <div className="flex gap-2">
             <input
-              className="cozy-input text-center"
+              className="cozy-input w-16 text-center text-base"
               value={emoji}
               onChange={(e) => setEmoji(e.target.value)}
             />
-          </div>
-          <div>
-            <label className="mb-1 block font-display text-xs text-cocoa">Course name</label>
             <input
-              className="cozy-input"
-              placeholder="e.g. Biology, Calculus"
+              className="cozy-input flex-1 text-xs"
+              placeholder="Course title..."
               value={title}
               onChange={(e) => setTitle(e.target.value)}
               required
-              autoFocus
             />
           </div>
-        </div>
-
-        <div className="grid grid-cols-2 gap-2">
-          <div>
-            <label className="mb-1 block font-display text-xs text-cocoa">Code</label>
+          <div className="grid gap-2 sm:grid-cols-2">
             <input
-              className="cozy-input"
-              placeholder="BIO-101"
+              className="cozy-input text-xs"
+              placeholder="Code (optional)..."
               value={code}
               onChange={(e) => setCode(e.target.value)}
             />
-          </div>
-          <div>
-            <label className="mb-1 block font-display text-xs text-cocoa">Instructor</label>
             <input
-              className="cozy-input"
-              placeholder="Prof. Smith"
+              className="cozy-input text-xs"
+              placeholder="Teacher (optional)..."
               value={teacher}
               onChange={(e) => setTeacher(e.target.value)}
             />
           </div>
-        </div>
-
-        <div>
-          <span className="mb-1.5 block font-display text-xs text-cocoa">Color</span>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap gap-2">
             {COURSE_COLORS.map((c) => (
               <button
                 key={c.hex}
                 type="button"
                 onClick={() => setColor(c.hex)}
+                style={{ backgroundColor: c.hex }}
                 className={`h-7 w-7 rounded-full border-2 ${
                   color === c.hex ? "scale-110 border-cocoa-800" : "border-cocoa/25"
                 }`}
-                style={{ backgroundColor: c.hex }}
+                title={c.name}
               />
             ))}
           </div>
-        </div>
-
-        <div className="flex items-center justify-between pt-2">
-          {onDelete ? (
-            <button
-              type="button"
-              onClick={async () => {
-                setBusy(true);
-                try {
+          <div className="flex items-center justify-between pt-1">
+            {onDelete ? (
+              <button
+                type="button"
+                onClick={async () => {
                   await onDelete();
                   onClose();
-                } finally {
-                  setBusy(false);
-                }
-              }}
-              className="inline-flex items-center gap-1 text-xs text-berry underline"
-            >
-              <Trash2 size={13} /> Delete
-            </button>
-          ) : (
-            <span />
-          )}
-          <button type="submit" className="cozy-btn" disabled={busy}>
-            Save
-          </button>
-        </div>
-      </form>
-    </ModalShell>
+                }}
+                className="text-xs text-berry underline"
+              >
+                Delete
+              </button>
+            ) : (
+              <span />
+            )}
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-xl border border-cocoa/25 bg-[#fdf3f6] px-3 py-1 font-display text-xs"
+              >
+                Cancel
+              </button>
+              <button type="submit" className="cozy-btn !px-4 !py-1.5 text-xs">
+                Save
+              </button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </div>
   );
 }
 
 function AssignmentModal({
-  assignment,
   courses,
   defaultCourseId,
+  item,
   onClose,
   onSave,
   onDelete,
 }: {
-  assignment: WithId<Assignment> | null;
   courses: WithId<Course>[];
   defaultCourseId: string;
+  item: WithId<Assignment> | null;
   onClose: () => void;
-  onSave: (data: Assignment) => Promise<void>;
+  onSave: (data: Assignment, inlineCourseName?: string) => Promise<void>;
   onDelete?: () => Promise<void>;
 }) {
-  const [courseId, setCourseId] = useState(assignment?.courseId || defaultCourseId || courses[0]?.id || "");
-  const [inlineCourseName, setInlineCourseName] = useState(assignment?.courseName ?? "");
-  const [title, setTitle] = useState(assignment?.title ?? "");
-  const [status, setStatus] = useState<AssignmentStatus>(assignment?.status ?? "todo");
-  const [dueDateStr, setDueDateStr] = useState(toDateInput(assignment?.dueDate));
-  const [score, setScore] = useState(
-    assignment?.score !== undefined && assignment?.score !== null ? String(assignment.score) : ""
-  );
-  const [maxScore, setMaxScore] = useState(
-    assignment?.maxScore !== undefined && assignment?.maxScore !== null
-      ? String(assignment.maxScore)
-      : "100"
-  );
-  const [notes, setNotes] = useState(assignment?.notes ?? "");
-  const [busy, setBusy] = useState(false);
+  const [courseId, setCourseId] = useState(item?.courseId ?? defaultCourseId);
+  const [inlineCourse, setInlineCourse] = useState("");
+  const [title, setTitle] = useState(item?.title ?? "");
+  const [status, setStatus] = useState<AssignmentStatus>(item?.status ?? "todo");
+  const [dueDate, setDueDate] = useState(toDateInput(item?.dueDate));
+  const [score, setScore] = useState(item?.score != null ? String(item.score) : "");
+  const [maxScore, setMaxScore] = useState(item?.maxScore != null ? String(item.maxScore) : "");
+  const [notes, setNotes] = useState(item?.notes ?? "");
 
-  useEffect(() => {
-    if (!courseId && courses[0]?.id) {
-      setCourseId(courses[0].id);
-    }
-  }, [courseId, courses]);
-
-  async function handleSubmit(e: FormEvent) {
+  async function submit(e: FormEvent) {
     e.preventDefault();
-    if (!title.trim() || busy) return;
-    setBusy(true);
-    try {
-      const selectedCourse = courses.find((c) => c.id === courseId);
-      await onSave({
+    if (!title.trim()) return;
+    await onSave(
+      {
         courseId,
-        courseName: selectedCourse?.title ?? inlineCourseName.trim(),
         title: title.trim(),
         status,
-        dueDate: fromDateInput(dueDateStr),
-        score: score === "" ? null : Number(score),
-        maxScore: maxScore === "" ? null : Number(maxScore),
+        dueDate: fromDateInput(dueDate),
+        score: score.trim() === "" ? null : Number(score),
+        maxScore: maxScore.trim() === "" ? null : Number(maxScore),
         notes: notes.trim(),
-      });
-      onClose();
-    } finally {
-      setBusy(false);
-    }
+        createdAt: item?.createdAt ?? Timestamp.now(),
+      },
+      inlineCourse
+    );
+    onClose();
   }
 
   return (
-    <ModalShell
-      title={assignment ? "Edit assignment" : "New assignment"}
-      onClose={onClose}
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-cocoa-800/40 p-4"
+      onClick={onClose}
     >
-      <form onSubmit={handleSubmit} className="space-y-3">
-        {courses.length > 0 ? (
-          <div>
-            <label className="mb-1 block font-display text-xs text-cocoa">Course</label>
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="cozy-card w-full max-w-md overflow-hidden"
+      >
+        <div className="dotted-bar flex items-center justify-between bg-[#f2c6d4] px-4 py-2.5 text-cocoa-800">
+          <h3 className="font-display text-sm">
+            {item ? "Edit assignment" : "New assignment"}
+          </h3>
+          <button type="button" onClick={onClose}>
+            <X size={18} />
+          </button>
+        </div>
+        <form onSubmit={submit} className="space-y-3 bg-[#f7efe6] p-4">
+          {courses.length > 0 ? (
             <select
-              className="cozy-input"
+              className="cozy-input text-xs"
               value={courseId}
               onChange={(e) => setCourseId(e.target.value)}
             >
@@ -1065,36 +1743,24 @@ function AssignmentModal({
                 </option>
               ))}
             </select>
-          </div>
-        ) : (
-          <div>
-            <label className="mb-1 block font-display text-xs text-cocoa">Course name</label>
+          ) : (
             <input
-              className="cozy-input"
-              placeholder="e.g. Biology"
-              value={inlineCourseName}
-              onChange={(e) => setInlineCourseName(e.target.value)}
+              className="cozy-input text-xs"
+              placeholder="Course name..."
+              value={inlineCourse}
+              onChange={(e) => setInlineCourse(e.target.value)}
             />
-          </div>
-        )}
-
-        <div>
-          <label className="mb-1 block font-display text-xs text-cocoa">Assignment title</label>
+          )}
           <input
-            className="cozy-input"
-            placeholder="Lab report #2"
+            className="cozy-input text-xs"
+            placeholder="Assignment title..."
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             required
-            autoFocus
           />
-        </div>
-
-        <div className="grid grid-cols-2 gap-2">
-          <div>
-            <label className="mb-1 block font-display text-xs text-cocoa">Status</label>
+          <div className="grid gap-2 sm:grid-cols-2">
             <select
-              className="cozy-input"
+              className="cozy-input text-xs"
               value={status}
               onChange={(e) => setStatus(e.target.value as AssignmentStatus)}
             >
@@ -1102,147 +1768,137 @@ function AssignmentModal({
               <option value="in-progress">In progress</option>
               <option value="done">Done</option>
             </select>
-          </div>
-          <div>
-            <label className="mb-1 block font-display text-xs text-cocoa">Due date</label>
             <input
               type="date"
-              className="cozy-input"
-              value={dueDateStr}
-              onChange={(e) => setDueDateStr(e.target.value)}
+              className="cozy-input text-xs"
+              value={dueDate}
+              onChange={(e) => setDueDate(e.target.value)}
             />
           </div>
-        </div>
-
-        <div className="grid grid-cols-2 gap-2">
-          <div>
-            <label className="mb-1 block font-display text-xs text-cocoa">Score (grade)</label>
+          <div className="grid gap-2 sm:grid-cols-2">
             <input
               type="number"
-              step="any"
-              className="cozy-input"
-              placeholder="e.g. 92"
+              step="0.1"
+              className="cozy-input text-xs"
+              placeholder="Score (optional)"
               value={score}
               onChange={(e) => setScore(e.target.value)}
             />
-          </div>
-          <div>
-            <label className="mb-1 block font-display text-xs text-cocoa">Out of (max)</label>
             <input
               type="number"
-              step="any"
-              className="cozy-input"
-              placeholder="100"
+              step="0.1"
+              className="cozy-input text-xs"
+              placeholder="Max score (optional)"
               value={maxScore}
               onChange={(e) => setMaxScore(e.target.value)}
             />
           </div>
-        </div>
-
-        <textarea
-          rows={2}
-          className="w-full rounded-2xl border-2 border-cocoa/40 bg-cream-50 px-3.5 py-2 text-sm outline-none focus:border-leaf"
-          placeholder="Notes or rubric details..."
-          value={notes}
-          onChange={(e) => setNotes(e.target.value)}
-        />
-
-        <div className="flex items-center justify-between pt-1">
-          {onDelete ? (
-            <button
-              type="button"
-              onClick={async () => {
-                setBusy(true);
-                try {
+          <textarea
+            rows={3}
+            className="w-full rounded-2xl border-2 border-cocoa/35 bg-cream-50 px-3.5 py-2 text-xs text-cocoa-800 outline-none focus:border-leaf"
+            placeholder="Notes..."
+            value={notes}
+            onChange={(e) => setNotes(e.target.value)}
+          />
+          <div className="flex items-center justify-between pt-1">
+            {onDelete ? (
+              <button
+                type="button"
+                onClick={async () => {
                   await onDelete();
                   onClose();
-                } finally {
-                  setBusy(false);
-                }
-              }}
-              className="text-xs text-berry underline"
-            >
-              Delete
-            </button>
-          ) : (
-            <span />
-          )}
-          <button type="submit" className="cozy-btn" disabled={busy}>
-            Save
-          </button>
-        </div>
-      </form>
-    </ModalShell>
+                }}
+                className="text-xs text-berry underline"
+              >
+                Delete
+              </button>
+            ) : (
+              <span />
+            )}
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-xl border border-cocoa/25 bg-[#fdf3f6] px-3 py-1 font-display text-xs"
+              >
+                Cancel
+              </button>
+              <button type="submit" className="cozy-btn !px-4 !py-1.5 text-xs">
+                Save
+              </button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </div>
   );
 }
 
 function ExamModal({
-  exam,
   courses,
   defaultCourseId,
+  item,
   onClose,
   onSave,
   onDelete,
 }: {
-  exam: WithId<Exam> | null;
   courses: WithId<Course>[];
   defaultCourseId: string;
+  item: WithId<Exam> | null;
   onClose: () => void;
-  onSave: (data: Exam) => Promise<void>;
+  onSave: (data: Exam, inlineCourseName?: string) => Promise<void>;
   onDelete?: () => Promise<void>;
 }) {
-  const [courseId, setCourseId] = useState(exam?.courseId || defaultCourseId || courses[0]?.id || "");
-  const [inlineCourseName, setInlineCourseName] = useState(exam?.courseName ?? "");
-  const [title, setTitle] = useState(exam?.title ?? "");
-  const [examDateStr, setExamDateStr] = useState(
-    toDateInput(exam?.examDate) || format(new Date(), "yyyy-MM-dd")
+  const [courseId, setCourseId] = useState(item?.courseId ?? defaultCourseId);
+  const [inlineCourse, setInlineCourse] = useState("");
+  const [title, setTitle] = useState(item?.title ?? "");
+  const [examDate, setExamDate] = useState(
+    toDateInput(item?.examDate) || format(new Date(), "yyyy-MM-dd")
   );
-  const [location, setLocation] = useState(exam?.location ?? "");
-  const [topics, setTopics] = useState(exam?.topics ?? "");
-  const [score, setScore] = useState(
-    exam?.score !== undefined && exam?.score !== null ? String(exam.score) : ""
-  );
-  const [maxScore, setMaxScore] = useState(
-    exam?.maxScore !== undefined && exam?.maxScore !== null ? String(exam.maxScore) : "100"
-  );
-  const [busy, setBusy] = useState(false);
+  const [location, setLocation] = useState(item?.location ?? "");
+  const [topics, setTopics] = useState(item?.topics ?? "");
+  const [score, setScore] = useState(item?.score != null ? String(item.score) : "");
+  const [maxScore, setMaxScore] = useState(item?.maxScore != null ? String(item.maxScore) : "");
 
-  useEffect(() => {
-    if (!courseId && courses[0]?.id) {
-      setCourseId(courses[0].id);
-    }
-  }, [courseId, courses]);
-
-  async function handleSubmit(e: FormEvent) {
+  async function submit(e: FormEvent) {
     e.preventDefault();
-    if (!title.trim() || !examDateStr || busy) return;
-    setBusy(true);
-    try {
-      const selectedCourse = courses.find((c) => c.id === courseId);
-      await onSave({
+    const ts = fromDateInput(examDate);
+    if (!title.trim() || !ts) return;
+    await onSave(
+      {
         courseId,
-        courseName: selectedCourse?.title ?? inlineCourseName.trim(),
         title: title.trim(),
-        examDate: fromDateInput(examDateStr) ?? Timestamp.now(),
+        examDate: ts,
         location: location.trim(),
         topics: topics.trim(),
-        score: score === "" ? null : Number(score),
-        maxScore: maxScore === "" ? null : Number(maxScore),
-      });
-      onClose();
-    } finally {
-      setBusy(false);
-    }
+        score: score.trim() === "" ? null : Number(score),
+        maxScore: maxScore.trim() === "" ? null : Number(maxScore),
+        createdAt: item?.createdAt ?? Timestamp.now(),
+      },
+      inlineCourse
+    );
+    onClose();
   }
 
   return (
-    <ModalShell title={exam ? "Edit exam" : "New exam"} onClose={onClose}>
-      <form onSubmit={handleSubmit} className="space-y-3">
-        {courses.length > 0 ? (
-          <div>
-            <label className="mb-1 block font-display text-xs text-cocoa">Course</label>
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-cocoa-800/40 p-4"
+      onClick={onClose}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="cozy-card w-full max-w-md overflow-hidden"
+      >
+        <div className="dotted-bar flex items-center justify-between bg-[#f2c6d4] px-4 py-2.5 text-cocoa-800">
+          <h3 className="font-display text-sm">{item ? "Edit exam" : "New exam"}</h3>
+          <button type="button" onClick={onClose}>
+            <X size={18} />
+          </button>
+        </div>
+        <form onSubmit={submit} className="space-y-3 bg-[#f7efe6] p-4">
+          {courses.length > 0 ? (
             <select
-              className="cozy-input"
+              className="cozy-input text-xs"
               value={courseId}
               onChange={(e) => setCourseId(e.target.value)}
             >
@@ -1252,176 +1908,156 @@ function ExamModal({
                 </option>
               ))}
             </select>
-          </div>
-        ) : (
-          <div>
-            <label className="mb-1 block font-display text-xs text-cocoa">Course name</label>
+          ) : (
             <input
-              className="cozy-input"
-              placeholder="e.g. Calculus"
-              value={inlineCourseName}
-              onChange={(e) => setInlineCourseName(e.target.value)}
+              className="cozy-input text-xs"
+              placeholder="Course name..."
+              value={inlineCourse}
+              onChange={(e) => setInlineCourse(e.target.value)}
             />
-          </div>
-        )}
-
-        <div>
-          <label className="mb-1 block font-display text-xs text-cocoa">Exam title</label>
+          )}
           <input
-            className="cozy-input"
-            placeholder="Midterm exam"
+            className="cozy-input text-xs"
+            placeholder="Exam title..."
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             required
-            autoFocus
           />
-        </div>
-
-        <div className="grid grid-cols-2 gap-2">
-          <div>
-            <label className="mb-1 block font-display text-xs text-cocoa">Date</label>
+          <div className="grid gap-2 sm:grid-cols-2">
             <input
               type="date"
-              className="cozy-input"
-              value={examDateStr}
-              onChange={(e) => setExamDateStr(e.target.value)}
+              className="cozy-input text-xs"
+              value={examDate}
+              onChange={(e) => setExamDate(e.target.value)}
               required
             />
-          </div>
-          <div>
-            <label className="mb-1 block font-display text-xs text-cocoa">Room / location</label>
             <input
-              className="cozy-input"
-              placeholder="Room 204"
+              className="cozy-input text-xs"
+              placeholder="Location (optional)..."
               value={location}
               onChange={(e) => setLocation(e.target.value)}
             />
           </div>
-        </div>
-
-        <div className="grid grid-cols-2 gap-2">
-          <div>
-            <label className="mb-1 block font-display text-xs text-cocoa">Score (grade)</label>
+          <div className="grid gap-2 sm:grid-cols-2">
             <input
               type="number"
-              step="any"
-              className="cozy-input"
-              placeholder="Optional"
+              step="0.1"
+              className="cozy-input text-xs"
+              placeholder="Score (optional)"
               value={score}
               onChange={(e) => setScore(e.target.value)}
             />
-          </div>
-          <div>
-            <label className="mb-1 block font-display text-xs text-cocoa">Out of (max)</label>
             <input
               type="number"
-              step="any"
-              className="cozy-input"
-              placeholder="100"
+              step="0.1"
+              className="cozy-input text-xs"
+              placeholder="Max score (optional)"
               value={maxScore}
               onChange={(e) => setMaxScore(e.target.value)}
             />
           </div>
-        </div>
-
-        <textarea
-          rows={2}
-          className="w-full rounded-2xl border-2 border-cocoa/40 bg-cream-50 px-3.5 py-2 text-sm outline-none focus:border-leaf"
-          placeholder="Chapters or topics to study..."
-          value={topics}
-          onChange={(e) => setTopics(e.target.value)}
-        />
-
-        <div className="flex items-center justify-between pt-1">
-          {onDelete ? (
-            <button
-              type="button"
-              onClick={async () => {
-                setBusy(true);
-                try {
+          <textarea
+            rows={3}
+            className="w-full rounded-2xl border-2 border-cocoa/35 bg-cream-50 px-3.5 py-2 text-xs text-cocoa-800 outline-none focus:border-leaf"
+            placeholder="Topics..."
+            value={topics}
+            onChange={(e) => setTopics(e.target.value)}
+          />
+          <div className="flex items-center justify-between pt-1">
+            {onDelete ? (
+              <button
+                type="button"
+                onClick={async () => {
                   await onDelete();
                   onClose();
-                } finally {
-                  setBusy(false);
-                }
-              }}
-              className="text-xs text-berry underline"
-            >
-              Delete
-            </button>
-          ) : (
-            <span />
-          )}
-          <button type="submit" className="cozy-btn" disabled={busy}>
-            Save
-          </button>
-        </div>
-      </form>
-    </ModalShell>
+                }}
+                className="text-xs text-berry underline"
+              >
+                Delete
+              </button>
+            ) : (
+              <span />
+            )}
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-xl border border-cocoa/25 bg-[#fdf3f6] px-3 py-1 font-display text-xs"
+              >
+                Cancel
+              </button>
+              <button type="submit" className="cozy-btn !px-4 !py-1.5 text-xs">
+                Save
+              </button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </div>
   );
 }
 
-function StudyNoteModal({
-  note,
+function NoteModal({
   courses,
   defaultCourseId,
+  item,
   onClose,
   onSave,
   onDelete,
 }: {
-  note: WithId<StudyNote> | null;
   courses: WithId<Course>[];
   defaultCourseId: string;
+  item: WithId<StudyNote> | null;
   onClose: () => void;
-  onSave: (data: StudyNote) => Promise<void>;
+  onSave: (data: StudyNote, inlineCourseName?: string) => Promise<void>;
   onDelete?: () => Promise<void>;
 }) {
-  const [courseId, setCourseId] = useState(note?.courseId || defaultCourseId || courses[0]?.id || "");
-  const [inlineCourseName, setInlineCourseName] = useState(note?.courseName ?? "");
-  const [title, setTitle] = useState(note?.title ?? "");
-  const [content, setContent] = useState(note?.content ?? "");
-  const [tagsText, setTagsText] = useState((note?.tags ?? []).join(", "));
-  const [busy, setBusy] = useState(false);
+  const [courseId, setCourseId] = useState(item?.courseId ?? defaultCourseId);
+  const [inlineCourse, setInlineCourse] = useState("");
+  const [title, setTitle] = useState(item?.title ?? "");
+  const [tagsText, setTagsText] = useState((item?.tags ?? []).join(", "));
+  const [content, setContent] = useState(item?.content ?? "");
 
-  useEffect(() => {
-    if (!courseId && courses[0]?.id) {
-      setCourseId(courses[0].id);
-    }
-  }, [courseId, courses]);
-
-  async function handleSubmit(e: FormEvent) {
+  async function submit(e: FormEvent) {
     e.preventDefault();
-    if (!title.trim() || busy) return;
-    setBusy(true);
-    try {
-      const selectedCourse = courses.find((c) => c.id === courseId);
-      const parsedTags = tagsText
-        .split(",")
-        .map((t) => t.trim().replace(/^#/, ""))
-        .filter(Boolean);
-
-      await onSave({
+    if (!content.trim()) return;
+    const tags = tagsText
+      .split(",")
+      .map((t) => t.trim().replace(/^#/, ""))
+      .filter(Boolean);
+    await onSave(
+      {
         courseId,
-        courseName: selectedCourse?.title ?? inlineCourseName.trim(),
-        title: title.trim(),
+        title: title.trim() || "Study note",
         content: content.trim(),
-        tags: parsedTags,
-        updatedAt: Timestamp.now(),
-      });
-      onClose();
-    } finally {
-      setBusy(false);
-    }
+        tags,
+      },
+      inlineCourse
+    );
+    onClose();
   }
 
   return (
-    <ModalShell title={note ? "Edit study note" : "New study note"} onClose={onClose}>
-      <form onSubmit={handleSubmit} className="space-y-3">
-        {courses.length > 0 ? (
-          <div>
-            <label className="mb-1 block font-display text-xs text-cocoa">Course</label>
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-cocoa-800/40 p-4"
+      onClick={onClose}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        className="cozy-card w-full max-w-lg overflow-hidden"
+      >
+        <div className="dotted-bar flex items-center justify-between bg-[#f2c6d4] px-4 py-2.5 text-cocoa-800">
+          <h3 className="font-display text-sm">
+            {item ? "Edit study note" : "New study note"}
+          </h3>
+          <button type="button" onClick={onClose}>
+            <X size={18} />
+          </button>
+        </div>
+        <form onSubmit={submit} className="space-y-3 bg-[#f7efe6] p-4">
+          {courses.length > 0 ? (
             <select
-              className="cozy-input"
+              className="cozy-input text-xs"
               value={courseId}
               onChange={(e) => setCourseId(e.target.value)}
             >
@@ -1431,74 +2067,66 @@ function StudyNoteModal({
                 </option>
               ))}
             </select>
-          </div>
-        ) : (
-          <div>
-            <label className="mb-1 block font-display text-xs text-cocoa">Course name</label>
+          ) : (
             <input
-              className="cozy-input"
-              placeholder="e.g. History"
-              value={inlineCourseName}
-              onChange={(e) => setInlineCourseName(e.target.value)}
+              className="cozy-input text-xs"
+              placeholder="Course name..."
+              value={inlineCourse}
+              onChange={(e) => setInlineCourse(e.target.value)}
+            />
+          )}
+          <div className="grid gap-2 sm:grid-cols-2">
+            <input
+              className="cozy-input text-xs"
+              placeholder="Note title..."
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+            />
+            <input
+              className="cozy-input text-xs"
+              placeholder="Tags (comma separated)..."
+              value={tagsText}
+              onChange={(e) => setTagsText(e.target.value)}
             />
           </div>
-        )}
-
-        <div>
-          <label className="mb-1 block font-display text-xs text-cocoa">Note title</label>
-          <input
-            className="cozy-input"
-            placeholder="Chapter 4 summary & formulas"
-            value={title}
-            onChange={(e) => setTitle(e.target.value)}
+          <textarea
+            rows={6}
+            className="w-full rounded-2xl border-2 border-cocoa/35 bg-cream-50 px-3.5 py-2.5 text-xs text-cocoa-800 outline-none focus:border-leaf"
+            placeholder="Write your study note here..."
+            value={content}
+            onChange={(e) => setContent(e.target.value)}
             required
-            autoFocus
           />
-        </div>
-
-        <div>
-          <label className="mb-1 block font-display text-xs text-cocoa">Tags (comma separated)</label>
-          <input
-            className="cozy-input"
-            placeholder="midterm, formulas, chapter-4"
-            value={tagsText}
-            onChange={(e) => setTagsText(e.target.value)}
-          />
-        </div>
-
-        <textarea
-          rows={6}
-          className="w-full rounded-2xl border-2 border-cocoa/40 bg-cream-50 px-3.5 py-2 text-sm outline-none focus:border-leaf"
-          placeholder="Write your study notes here..."
-          value={content}
-          onChange={(e) => setContent(e.target.value)}
-        />
-
-        <div className="flex items-center justify-between pt-1">
-          {onDelete ? (
-            <button
-              type="button"
-              onClick={async () => {
-                setBusy(true);
-                try {
+          <div className="flex items-center justify-between pt-1">
+            {onDelete ? (
+              <button
+                type="button"
+                onClick={async () => {
                   await onDelete();
                   onClose();
-                } finally {
-                  setBusy(false);
-                }
-              }}
-              className="text-xs text-berry underline"
-            >
-              Delete
-            </button>
-          ) : (
-            <span />
-          )}
-          <button type="submit" className="cozy-btn" disabled={busy}>
-            Save
-          </button>
-        </div>
-      </form>
-    </ModalShell>
+                }}
+                className="text-xs text-berry underline"
+              >
+                Delete
+              </button>
+            ) : (
+              <span />
+            )}
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-xl border border-cocoa/25 bg-[#fdf3f6] px-3 py-1 font-display text-xs"
+              >
+                Cancel
+              </button>
+              <button type="submit" className="cozy-btn !px-4 !py-1.5 text-xs">
+                Save note
+              </button>
+            </div>
+          </div>
+        </form>
+      </div>
+    </div>
   );
 }
