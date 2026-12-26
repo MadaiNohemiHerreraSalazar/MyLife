@@ -635,18 +635,18 @@ export default function Dashboard() {
           {homeBoardPhotos.map((photo, i) => (
             <figure
               key={photo.id}
-              className={`w-60 bg-[#fffdf9] p-3 shadow-[0_10px_22px_-10px_rgba(110,70,50,0.45)] ${
+              className={`w-40 bg-[#fffdf9] p-2 shadow-[0_10px_22px_-10px_rgba(110,70,50,0.45)] ${
                 i % 2 === 0 ? "-rotate-2" : "rotate-2"
               }`}
             >
-              <img src={photo.imageUrl} alt={photo.title} className="h-52 w-full object-cover" />
-              <figcaption className="pt-2 text-center text-cocoa-800">
-                <span className="block break-words text-2xl font-bold" style={cuteFont}>
+              <img src={photo.imageUrl} alt={photo.title} className="h-32 w-full object-cover" />
+              <figcaption className="pt-1 text-center text-cocoa-800">
+                <span className="block break-words text-lg font-bold" style={cuteFont}>
                   {photo.title}
                 </span>
-                {photo.caption && <span className="block text-xs text-cocoa">{photo.caption}</span>}
+                {photo.caption && <span className="block break-words text-[11px] text-cocoa">{photo.caption}</span>}
                 {photo.createdAtLabel && (
-                  <span className="block text-[10px] text-cocoa-300">{photo.createdAtLabel}</span>
+                  <span className="block text-[9px] text-cocoa-300">{photo.createdAtLabel}</span>
                 )}
               </figcaption>
             </figure>

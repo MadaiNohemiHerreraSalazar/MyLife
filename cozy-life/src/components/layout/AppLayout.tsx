@@ -2,18 +2,16 @@ import { NavLink, Outlet } from "react-router-dom";
 import { LogOut } from "lucide-react";
 import { NAV } from "./nav";
 import { useAuth } from "../../context/AuthContext";
+import ProfileCard from "./ProfileCard";
 
 export function AppLayout() {
   const { logout } = useAuth();
 
   return (
     <div className="mx-auto flex h-full max-w-7xl gap-4 p-0 md:p-4">
-      {/* Desktop sidebar: floral + lace menu */}
-      <aside className="menu-deco cozy-card hidden w-56 shrink-0 flex-col bg-[#f3d5de] p-4 font-normal text-[#5c4033] md:flex">
-        <div className="mb-6 rounded-2xl border-2 border-cocoa/35 bg-[#fbe8ee] px-3 py-2 text-center font-display font-normal text-[#5c4033] shadow-cozy">
-          <div className="text-xs font-normal text-[#5c4033]/75">Welcome to</div>
-          <div className="text-xl font-normal text-[#5c4033]">Cozy Life</div>
-        </div>
+      {/* Desktop sidebar */}
+      <aside className="cozy-card hidden w-56 shrink-0 flex-col overflow-y-auto bg-[#f3d5de] p-4 font-normal text-[#5c4033] md:flex">
+        <ProfileCard />
         <nav className="flex flex-1 flex-col gap-1">
           {NAV.map(({ to, label, icon: Icon }) => (
             <NavLink

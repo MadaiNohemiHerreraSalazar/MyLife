@@ -17,7 +17,6 @@ import {
   Pencil,
   Plus,
   Quote,
-  Sparkles,
   Square,
   Star,
   StickyNote,
@@ -398,6 +397,12 @@ export default function Personal() {
 
   const [activeModule, setActiveModule] = useState<ModuleId>("overview");
   const [quoteIdx, setQuoteIdx] = useState(0);
+
+  // La frase cambia sola cada 12 segundos
+  useEffect(() => {
+    const timer = setInterval(() => setQuoteIdx((i) => i + 1), 12_000);
+    return () => clearInterval(timer);
+  }, []);
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   useEffect(() => {
@@ -976,10 +981,6 @@ export default function Personal() {
             </p>
             <p className="text-xs italic text-cocoa-300">— {activeQuote.source}</p>
           </div>
-
-          <button type="button" onClick={() => setQuoteIdx((i) => i + 1)} className={pillBtn}>
-            <Sparkles size={13} /> Next quote
-          </button>
         </div>
 
         {toastMsg && (
