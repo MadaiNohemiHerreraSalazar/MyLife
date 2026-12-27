@@ -18,7 +18,7 @@ import {
   X,
 } from "lucide-react";
 import { useCollection } from "../lib/useCollection";
-import { Band } from "../components/ui/Window";
+import { FocusAndProgress, TodayPanel, ToolPanel, type TodayItem, type ToolTab } from "./StudyTools";
 import type { WithId } from "../types";
 
 export type AssignmentStatus = "todo" | "in-progress" | "done";
@@ -89,7 +89,14 @@ const COURSE_COLORS = [
   { name: "Peach", hex: "#fed7aa" },
 ];
 
-type TabKey = "assignments" | "exams" | "notes" | "vestibulares";
+type TabKey = "assignments" | "exams" | "notes" | "vestibulares" | ToolTab;
+
+const TOOL_TABS: { key: ToolTab; label: string }[] = [
+  { key: "flashcards", label: "🃏 Flashcards" },
+  { key: "errors", label: "✏️ Mistakes" },
+  { key: "mocks", label: "📊 Mock exams" },
+  { key: "syllabus", label: "📚 Syllabus" },
+];
 
 interface EnemAreaConfig {
   key: "ling" | "hum" | "nat" | "mat";
@@ -105,43 +112,43 @@ interface EnemAreaConfig {
 const ENEM_AREAS: EnemAreaConfig[] = [
   {
     key: "ling",
-    label: "Linguagens e Códigos",
-    shortLabel: "Linguagens",
+    label: "Languages and Codes",
+    shortLabel: "Languages",
     baseScore: 345,
     maxGain: 455,
     exponent: 0.92,
     spread: 26,
-    focusTip: "Interpretación textual, figuras de lenguaje, géneros discursivos e inglés/español.",
+    focusTip: "Reading comprehension, figures of speech, text genres and English/Spanish.",
   },
   {
     key: "hum",
-    label: "Ciências Humanas",
-    shortLabel: "Humanas",
+    label: "Human Sciences",
+    shortLabel: "Humanities",
     baseScore: 350,
     maxGain: 475,
     exponent: 0.9,
     spread: 28,
-    focusTip: "Historia de Brasil/mundial, geografía crítica, filosofía y sociología en contexto.",
+    focusTip: "Brazilian and world history, critical geography, philosophy and sociology in context.",
   },
   {
     key: "nat",
-    label: "Ciências da Natureza",
-    shortLabel: "Natureza",
+    label: "Natural Sciences",
+    shortLabel: "Nature",
     baseScore: 340,
     maxGain: 515,
     exponent: 0.96,
     spread: 32,
-    focusTip: "Ecología, genética, estequiometría, electrodinámica, ondas y termodinámica.",
+    focusTip: "Ecology, genetics, stoichiometry, electrodynamics, waves and thermodynamics.",
   },
   {
     key: "mat",
-    label: "Matemática e suas Tecnologias",
-    shortLabel: "Matemática",
+    label: "Mathematics and Technologies",
+    shortLabel: "Math",
     baseScore: 355,
     maxGain: 605,
     exponent: 0.95,
     spread: 36,
-    focusTip: "Razón y proporción, estadística/gráficos, funciones, geometría plana y espacial.",
+    focusTip: "Ratios and proportion, statistics and graphs, functions, plane and solid geometry.",
   },
 ];
 
@@ -309,10 +316,44 @@ export default function School() {
     return calcGradeAverage(combined);
   }, [filteredAssignments, filteredExams]);
 
-  const openAssignmentsCount = filteredAssignments.filter((a) => a.status !== "done").length;
-  const upcomingExamsCount = filteredExams.filter(
-    (e) => e.examDate.toDate() >= new Date(new Date().setHours(0, 0, 0, 0))
-  ).length;
+
+  const startOfToday = new Date(new Date().setHours(0, 0, 0, 0));
+  const daysUntil = (date: Date) =>
+    Math.round((new Date(date).setHours(0, 0, 0, 0) - startOfToday.getTime()) / 86_400_000);
+  const whenText = (days: number) =>
+    days < 0 ? "overdue" : days === 0 ? "today" : days === 1 ? "tomorrow" : `in ${days} days`;
+
+  const todayItems: TodayItem[] = [
+    ...assignmentsCol.items
+      .filter((a) => a.status !== "done" && a.dueDate && daysUntil(a.dueDate.toDate()) <= 7)
+      .map((a) => ({
+        id: a.id,
+        icon: "📝",
+        title: a.title,
+        detail: whenText(daysUntil(a.dueDate!.toDate())),
+        tab: "assignments" as const,
+        days: daysUntil(a.dueDate!.toDate()),
+      })),
+    ...examsCol.items
+      .filter((e) => daysUntil(e.examDate.toDate()) >= 0 && daysUntil(e.examDate.toDate()) <= 14)
+      .map((e) => ({
+        id: e.id,
+        icon: "🎓",
+        title: e.title,
+        detail: whenText(daysUntil(e.examDate.toDate())),
+        tab: "exams" as const,
+        days: daysUntil(e.examDate.toDate()),
+      })),
+  ].sort((a, b) => a.days - b.days);
+
+  const nextExamItem = examsCol.items
+    .filter((e) => e.examDate.toDate() >= startOfToday)
+    .sort((a, b) => a.examDate.toMillis() - b.examDate.toMillis())[0];
+  const nextExam = nextExamItem
+    ? { title: nextExamItem.title, date: nextExamItem.examDate.toDate() }
+    : null;
+
+  const isToolTab = TOOL_TABS.some((t) => t.key === activeTab);
 
   const enemEstimate = useMemo(() => {
     const hitsMap = {
@@ -498,18 +539,33 @@ export default function School() {
           >
             <Plus size={15} /> Course
           </button>
-          <button type="button" className="cozy-btn" onClick={handleHeaderPrimaryAction}>
-            <Plus size={16} />
-            {activeTab === "exams"
-              ? "Add exam"
-              : activeTab === "notes"
-              ? "Add note"
-              : activeTab === "vestibulares"
-              ? "Add vestibular"
-              : "Add assignment"}
-          </button>
+          {!isToolTab && (
+            <button type="button" className="cozy-btn" onClick={handleHeaderPrimaryAction}>
+              <Plus size={16} />
+              {activeTab === "exams"
+                ? "Add exam"
+                : activeTab === "notes"
+                ? "Add note"
+                : activeTab === "vestibulares"
+                ? "Add vestibular"
+                : "Add assignment"}
+            </button>
+          )}
         </div>
       </header>
+
+      <TodayPanel
+        items={todayItems}
+        nextExam={nextExam}
+        average={averageInfo.percent}
+        onOpen={(tab) => {
+          setSelectedCourseId("all");
+          setActiveTab(tab);
+        }}
+        onAddAssignment={() => setAssignmentModal("new")}
+      />
+
+      <FocusAndProgress courses={activeCourses} />
 
       {/* Primary Workspace Switcher */}
       <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-cocoa/20 bg-[#f7efe6] p-2">
@@ -561,6 +617,21 @@ export default function School() {
           >
             <Compass size={14} /> Vestibulares &amp; ENEM
           </button>
+
+          {TOOL_TABS.map((t) => (
+            <button
+              key={t.key}
+              type="button"
+              onClick={() => setActiveTab(t.key)}
+              className={`inline-flex items-center gap-1.5 rounded-full border px-3.5 py-1.5 font-display text-xs transition ${
+                activeTab === t.key
+                  ? "border-cocoa-800 bg-[#f2c6d4] text-cocoa-800 shadow-cozy"
+                  : "border-cocoa/20 bg-[#fdf3f6] text-cocoa hover:bg-[#f7dbe4]"
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
         </div>
 
         {activeTab !== "vestibulares" && (
@@ -599,47 +670,6 @@ export default function School() {
         )}
       </div>
 
-      {/* Overview stats */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <div className="overflow-hidden rounded-3xl border-2 border-cocoa/35 bg-[#fdf3f6] shadow-cozy">
-          <div className="dotted-bar bg-[#f2c6d4] px-4 py-1.5 font-display text-xs text-cocoa-800">
-            Open assignments
-          </div>
-          <div className="p-4">
-            <div className="font-display text-2xl text-cocoa-800">{openAssignmentsCount}</div>
-            <div className="text-xs text-cocoa-300">{filteredAssignments.length} total in view</div>
-          </div>
-        </div>
-
-        <div className="overflow-hidden rounded-3xl border-2 border-cocoa/35 bg-[#fdf3f6] shadow-cozy">
-          <div className="dotted-bar bg-[#f2c6d4] px-4 py-1.5 font-display text-xs text-cocoa-800">
-            Exams scheduled
-          </div>
-          <div className="p-4">
-            <div className="font-display text-2xl text-cocoa-800">{upcomingExamsCount}</div>
-            <div className="text-xs text-cocoa-300">{filteredExams.length} total logged</div>
-          </div>
-        </div>
-
-        <div className="overflow-hidden rounded-3xl border-2 border-cocoa/35 bg-[#fdf3f6] shadow-cozy">
-          <div className="dotted-bar bg-[#f2c6d4] px-4 py-1.5 font-display text-xs text-cocoa-800">
-            Current average
-          </div>
-          <div className="p-4">
-            <div className="font-display text-2xl text-cocoa-800">
-              {averageInfo.percent !== null ? `${averageInfo.percent}%` : "–"}
-            </div>
-            <div className="text-xs text-cocoa-300">
-              {averageInfo.gradedCount > 0
-                ? `Based on ${averageInfo.gradedCount} graded item${
-                    averageInfo.gradedCount === 1 ? "" : "s"
-                  }`
-                : "Add scores to calculate"}
-            </div>
-          </div>
-        </div>
-      </div>
-
       {/* Vestibulares & ENEM dedicated view */}
       {activeTab === "vestibulares" ? (
         <div className="space-y-4">
@@ -647,16 +677,16 @@ export default function School() {
           <section className="overflow-hidden rounded-3xl border-2 border-cocoa/35 bg-[#fdf3f6] shadow-cozy">
             <div className="dotted-bar flex flex-wrap items-center justify-between gap-2 bg-[#f2c6d4] px-4 py-2 text-cocoa-800">
               <h2 className="flex items-center gap-1.5 font-display text-sm">
-                <Calculator size={15} /> Calculadora de Nota ENEM (Estimativa TRI + Redação)
+                <Calculator size={15} /> ENEM Score Calculator (TRI estimate + Essay)
               </h2>
               <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                <span className="font-display">Pesos:</span>
+                <span className="font-display">Weights:</span>
                 {(
                   [
-                    { id: "simple", label: "Média simples" },
-                    { id: "saude", label: "Saúde / Bio" },
-                    { id: "exatas", label: "Exatas / Eng" },
-                    { id: "humanas", label: "Humanas / Dir" },
+                    { id: "simple", label: "Simple average" },
+                    { id: "saude", label: "Health / Bio" },
+                    { id: "exatas", label: "STEM / Eng" },
+                    { id: "humanas", label: "Humanities / Law" },
                   ] as const
                 ).map((w) => (
                   <button
@@ -736,7 +766,7 @@ export default function School() {
                 <div className="rounded-2xl border border-cocoa/20 bg-[#f7efe6] p-3">
                   <div className="flex items-center justify-between gap-2">
                     <label className="font-display text-xs text-cocoa-800">
-                      Redação (0 a 1000 pontos)
+                      Essay (0 to 1000 points)
                     </label>
                     <span className="rounded-full bg-[#f7dbe4] px-2 py-0.5 font-display text-[11px] text-cocoa-800">
                       {essayScore} pts
@@ -771,22 +801,22 @@ export default function School() {
                 <div className="space-y-3">
                   <div className="flex items-center justify-between">
                     <span className="font-display text-xs text-cocoa-800">
-                      Nota Estimada Final
+                      Final estimated score
                     </span>
                     <span className="rounded-full bg-[#fdf3f6] px-2.5 py-0.5 font-display text-[11px] text-cocoa">
-                      {enemEstimate.totalHits}/180 acertos
+                      {enemEstimate.totalHits}/180 correct
                     </span>
                   </div>
 
                   <div className="grid grid-cols-2 gap-2.5">
                     <div className="rounded-2xl border border-cocoa/15 bg-[#fdf3f6] p-3 text-center">
-                      <div className="text-[11px] text-cocoa-300">Média simples</div>
+                      <div className="text-[11px] text-cocoa-300">Simple average</div>
                       <div className="font-display text-2xl text-cocoa-800">
                         {enemEstimate.simpleAvg.toFixed(1)}
                       </div>
                     </div>
                     <div className="rounded-2xl border border-cocoa/15 bg-[#fdf3f6] p-3 text-center">
-                      <div className="text-[11px] text-cocoa-300">Média c/ pesos</div>
+                      <div className="text-[11px] text-cocoa-300">Weighted average</div>
                       <div className="font-display text-2xl text-cocoa-800">
                         {enemEstimate.weightedAvg.toFixed(1)}
                       </div>
@@ -811,15 +841,15 @@ export default function School() {
                       </div>
                     ))}
                     <div className="flex items-center justify-between rounded-xl border border-cocoa/15 bg-[#fdf3f6] px-3 py-1.5 text-xs">
-                      <span className="font-display text-cocoa-800">Redação</span>
+                      <span className="font-display text-cocoa-800">Essay</span>
                       <span className="font-display text-cocoa-800">{enemEstimate.redacao}</span>
                     </div>
                   </div>
                 </div>
 
                 <p className="rounded-xl border border-cocoa/15 bg-[#fdf3f6] p-2.5 text-[11px] leading-relaxed text-cocoa-300">
-                  Estimativa simulada com base em faixas de TRI e acertos. A nota oficial do ENEM
-                  depende da coerência das respostas e do desempenho geral dos candidatos na edição.
+                  Simulated estimate based on TRI ranges and correct answers. The official ENEM score
+                  depends on how consistent your answers are and on how all candidates performed.
                 </p>
               </div>
             </div>
@@ -831,7 +861,7 @@ export default function School() {
             <section className="overflow-hidden rounded-3xl border-2 border-cocoa/35 bg-[#fdf3f6] shadow-cozy lg:col-span-6">
               <div className="dotted-bar flex items-center justify-between gap-2 bg-[#f2c6d4] px-4 py-2 text-cocoa-800">
                 <h2 className="font-display text-sm">
-                  Mis Vestibulares y Pruebas ({vestibularesCol.items.length})
+                  My Entrance Exams & Tests ({vestibularesCol.items.length})
                 </h2>
                 <button
                   type="button"
@@ -845,7 +875,7 @@ export default function School() {
                   }}
                   className="rounded-xl border border-cocoa/35 bg-cream-50 px-2.5 py-0.5 font-display text-[11px] text-cocoa-800 shadow-cozy"
                 >
-                  {showVestibularForm ? "Cancelar" : "+ Agregar prueba"}
+                  {showVestibularForm ? "Cancel" : "+ Add exam"}
                 </button>
               </div>
 
@@ -872,22 +902,22 @@ export default function School() {
                       >
                         <option value="ENEM / SiSU">ENEM / SiSU</option>
                         <option value="Federal">Federal</option>
-                        <option value="Estadual">Estadual</option>
-                        <option value="Simulado">Simulado</option>
+                        <option value="Estadual">State</option>
+                        <option value="Simulado">Mock exam</option>
                       </select>
                     </div>
 
                     <div className="grid gap-2 sm:grid-cols-2">
                       <input
                         className="cozy-input text-xs"
-                        placeholder="Fecha(s) de prueba (ej. 08/11 y 15/11)..."
+                        placeholder="Exam date(s) (e.g. 08/11 and 15/11)..."
                         value={vestExamDate}
                         onChange={(e) => setVestExamDate(e.target.value)}
                         required
                       />
                       <input
                         className="cozy-input text-xs"
-                        placeholder="Inscripciones / edital (opcional)..."
+                        placeholder="Registration / official notice (optional)..."
                         value={vestRegistration}
                         onChange={(e) => setVestRegistration(e.target.value)}
                       />
@@ -896,13 +926,13 @@ export default function School() {
                     <div className="grid gap-2 sm:grid-cols-2">
                       <input
                         className="cozy-input text-xs"
-                        placeholder="Resultado / llamada (opcional)..."
+                        placeholder="Results / admission call (optional)..."
                         value={vestResultDate}
                         onChange={(e) => setVestResultDate(e.target.value)}
                       />
                       <input
                         className="cozy-input text-xs"
-                        placeholder="Sede, campus o link del edital..."
+                        placeholder="Venue, campus or link to the official notice..."
                         value={vestLocation}
                         onChange={(e) => setVestLocation(e.target.value)}
                       />
@@ -911,7 +941,7 @@ export default function School() {
                     <textarea
                       rows={4}
                       className="w-full rounded-2xl border-2 border-cocoa/35 bg-cream-50 px-3.5 py-2 text-xs text-cocoa-800 outline-none focus:border-leaf"
-                      placeholder="Estructura de la prueba, pesos, redacción, temas o notas..."
+                      placeholder="Exam structure, weights, essay, topics or notes..."
                       value={vestDetails}
                       onChange={(e) => setVestDetails(e.target.value)}
                     />
@@ -929,7 +959,7 @@ export default function School() {
                       </button>
                       <button type="submit" className="cozy-btn !px-3.5 !py-1.5 text-xs">
                         <Plus size={13} />{" "}
-                        {editingVestibularId ? "Guardar cambios" : "Guardar prueba"}
+                        {editingVestibularId ? "Save changes" : "Save exam"}
                       </button>
                     </div>
                   </form>
@@ -938,11 +968,11 @@ export default function School() {
                 {vestibularesCol.items.length === 0 ? (
                   <div className="rounded-2xl border border-dashed border-cocoa/25 bg-[#f7efe6] p-4 text-center">
                     <p className="font-display text-cocoa-800">
-                      Aún no agregaste vestibulares o pruebas
+                      No entrance exams or tests added yet
                     </p>
                     <p className="mt-1 text-[11px] text-cocoa-300">
-                      Haz clic en &ldquo;+ Agregar prueba&rdquo; para cargar fechas, inscripciones,
-                      sedes y detalles.
+                      Click &ldquo;+ Add exam&rdquo; to save dates, registration,
+                      venues and details.
                     </p>
                   </div>
                 ) : (
@@ -971,7 +1001,7 @@ export default function School() {
                             <button
                               type="button"
                               onClick={() => openEditVestibularForm(item)}
-                              aria-label={`Editar ${item.name}`}
+                              aria-label={`Edit ${item.name}`}
                               className="text-cocoa-300 hover:text-cocoa-800"
                             >
                               <Pencil size={13} />
@@ -979,7 +1009,7 @@ export default function School() {
                             <button
                               type="button"
                               onClick={() => vestibularesCol.remove(item.id)}
-                              aria-label={`Eliminar ${item.name}`}
+                              aria-label={`Delete ${item.name}`}
                               className="text-cocoa-300 hover:text-berry"
                             >
                               <Trash2 size={13} />
@@ -989,19 +1019,19 @@ export default function School() {
 
                         {item.registrationInfo && (
                           <p className="text-[11px] text-cocoa">
-                            <span className="font-display text-cocoa-800">Inscripciones:</span>{" "}
+                            <span className="font-display text-cocoa-800">Registration:</span>{" "}
                             {item.registrationInfo}
                           </p>
                         )}
                         {item.resultDateText && (
                           <p className="text-[11px] text-cocoa">
-                            <span className="font-display text-cocoa-800">Resultado:</span>{" "}
+                            <span className="font-display text-cocoa-800">Results:</span>{" "}
                             {item.resultDateText}
                           </p>
                         )}
                         {item.locationOrLink && (
                           <p className="break-all text-[11px] text-cocoa">
-                            <span className="font-display text-cocoa-800">Sede / Edital:</span>{" "}
+                            <span className="font-display text-cocoa-800">Venue / Notice:</span>{" "}
                             {item.locationOrLink}
                           </p>
                         )}
@@ -1021,34 +1051,34 @@ export default function School() {
             <section className="overflow-hidden rounded-3xl border-2 border-cocoa/35 bg-[#fdf3f6] shadow-cozy lg:col-span-6">
               <div className="dotted-bar bg-[#f2c6d4] px-4 py-2 font-display text-sm text-cocoa-800">
                 <span className="inline-flex items-center gap-1.5">
-                  <Sparkles size={14} /> Recursos &amp; Estratégia para Federais
+                  <Sparkles size={14} /> Resources &amp; Strategy for Federal Universities
                 </span>
               </div>
               <div className="space-y-2.5 p-4 text-xs">
                 <div className="rounded-2xl border border-cocoa/15 bg-[#f7efe6] p-3">
-                  <div className="font-display text-cocoa-800">Recursos essenciais de estudo</div>
+                  <div className="font-display text-cocoa-800">Essential study resources</div>
                   <ul className="mt-1 space-y-1 text-cocoa">
-                    <li>• Provas anteriores e gabaritos oficiais do INEP e das bancas da sua região.</li>
-                    <li>• Redações nota 1000 comentadas e cartilhas de correção por competência.</li>
-                    <li>• Cronograma de revisão espaçada (24h, 7 dias, 30 dias) + caderno de erros.</li>
+                    <li>• Past papers and official answer keys from INEP and your regional exam boards.</li>
+                    <li>• Annotated 1000-point essays and grading guides by competency.</li>
+                    <li>• Spaced review schedule (24h, 7 days, 30 days) + mistake notebook.</li>
                   </ul>
                 </div>
 
                 <div className="rounded-2xl border border-cocoa/15 bg-[#f7efe6] p-3">
-                  <div className="font-display text-cocoa-800">Estratégia de aprovação</div>
+                  <div className="font-display text-cocoa-800">Admission strategy</div>
                   <ul className="mt-1 space-y-1 text-cocoa">
                     <li>
-                      • <span className="font-display text-cocoa-800">TRI inteligente:</span> no
-                      ENEM, garanta as questões básicas e médias antes de gastar 15 minutos numa
-                      difícil.
+                      • <span className="font-display text-cocoa-800">Smart TRI:</span> on the
+                      ENEM, secure the easy and medium questions before spending 15 minutes on a
+                      hard one.
                     </li>
                     <li>
-                      • <span className="font-display text-cocoa-800">Pesos do curso:</span> calcule
-                      a média ponderada da universidade federal alvo antes de priorizar matérias.
+                      • <span className="font-display text-cocoa-800">Course weights:</span> work out
+                      your target university's weighted average before choosing priority subjects.
                     </li>
                     <li>
-                      • <span className="font-display text-cocoa-800">Simulados reais:</span> treine
-                      o tempo de prova (5h30 no 1º dia e 5h no 2º dia, incluindo cartão-resposta).
+                      • <span className="font-display text-cocoa-800">Realistic mocks:</span> practise
+                      the timing (5h30 on day 1 and 5h on day 2, including the answer sheet).
                     </li>
                   </ul>
                 </div>
@@ -1060,8 +1090,11 @@ export default function School() {
         /* Main layout: Courses sidebar + Tabs workspace */
         <div className="grid items-start gap-4 lg:grid-cols-12">
           <aside className="space-y-3 lg:col-span-4">
-            <Band tone="gray">courses</Band>
-            <div className="space-y-2 rounded-3xl border-2 border-cocoa/35 bg-[#fdf3f6] p-3 shadow-cozy">
+            <div className="overflow-hidden rounded-3xl border-2 border-cocoa/35 bg-[#fdf3f6] shadow-cozy">
+            <div className="dotted-bar bg-[#f2c6d4] px-4 py-2 font-display text-sm text-cocoa-800">
+              Courses
+            </div>
+            <div className="space-y-2 p-3">
               {activeCourses.length === 0 ? (
                 <div className="space-y-2 p-2">
                   <p className="text-xs text-cocoa-300">
@@ -1132,9 +1165,14 @@ export default function School() {
                 })
               )}
             </div>
+            </div>
           </aside>
 
           <section className="space-y-3 lg:col-span-8">
+            {isToolTab && (
+              <ToolPanel tab={activeTab as ToolTab} courses={activeCourses} courseId={selectedCourseId} />
+            )}
+
             {/* Assignments Tab */}
             {activeTab === "assignments" && (
               <div className="overflow-hidden rounded-3xl border-2 border-cocoa/35 bg-[#fdf3f6] shadow-cozy">
@@ -1144,7 +1182,12 @@ export default function School() {
 
                 <div className="space-y-2.5 p-4">
                   {filteredAssignments.length === 0 ? (
-                    <p className="text-xs italic text-cocoa-300">No assignments in this view.</p>
+                    <div className="space-y-2">
+                      <p className="text-xs italic text-cocoa-300">No assignments in this view.</p>
+                      <button type="button" onClick={() => setAssignmentModal("new")} className="rounded-full border border-cocoa/25 bg-[#f7efe6] px-3 py-1 font-display text-xs text-cocoa-800 hover:bg-[#f7dbe4]">
+                        + Add your first assignment
+                      </button>
+                    </div>
                   ) : (
                     <ul className="space-y-2">
                       {filteredAssignments.map((item) => {

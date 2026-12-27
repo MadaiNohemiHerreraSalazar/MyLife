@@ -23,6 +23,7 @@ import {
   Trash2,
   X,
 } from "lucide-react";
+import NotesApp from "./NotesApp";
 import { useCollection } from "../lib/useCollection";
 import PeriodModule, { type CycleConfig } from "../components/period/PeriodModule";
 import type { CalEvent, WithId } from "../types";
@@ -2505,6 +2506,8 @@ export default function Personal() {
           </div>
         </section>
       )}
+
+      {activeModule === "notes" && <NotesApp />}
 
       {activeModule === "period" && (
         <PeriodModule
